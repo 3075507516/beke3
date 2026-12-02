@@ -9,13 +9,21 @@ on:
         default: "latest"
         type: string
       platforms:
-        description: "目标 CPU 架构 (普通云服务器/Cloady/独角鲸选 linux/amd64 更快)"
+        description: "目标 CPU 架构 (普通云服务器/Cloady/独角鲸选 linux/amd64 更快更稳)"
         required: false
         default: "linux/amd64"
         type: choice
         options:
           - "linux/amd64"
           - "linux/amd64,linux/arm64"
+      push_mode:
+        description: "推送模式 (auto: 自动构建并推送镜像 + 生成命令；build_only: 仅校验构建并生成命令)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - "auto"
+          - "build_only"
   push:
     branches:
       - main
@@ -39,15 +47,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve lowercase image names and tags
+      - name: Resolve lowercase image names, tags and commands
         id: meta
         shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.image_tag }}
+          INPUT_PLATFORMS: ${{ github.event.inputs.platforms }}
+          INPUT_PUSH_MODE: ${{ github.event.inputs.push_mode }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO_FULL: ${{ github.repository }}
+          DH_USER_RAW: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN_RAW: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          REPO_LOWER=$(printf '%s' "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          TAG_INPUT="${{ github.event.inputs.image_tag }}"
+          REPO_LOWER=$(printf '%s' "$REPO_FULL" | tr '[:upper:]' '[:lower:]')
+          REPO_NAME_RAW="${REPO_FULL#*/}"
+          REPO_NAME_LOWER=$(printf '%s' "$REPO_NAME_RAW" | tr '[:upper:]' '[:lower:]')
+
+          TAG_INPUT="$INPUT_TAG"
           if [ -z "$TAG_INPUT" ]; then
-            if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-              TAG_INPUT="${GITHUB_REF_NAME}"
+            if [[ "$REF_FULL" == refs/tags/* ]]; then
+              TAG_INPUT="$REF_NAME"
             else
               TAG_INPUT="latest"
             fi
@@ -55,31 +75,47 @@ jobs:
           TAG_CLEAN=$(printf '%s' "$TAG_INPUT" | tr -cd 'A-Za-z0-9._-')
           [ -z "$TAG_CLEAN" ] && TAG_CLEAN="latest"
 
-          GHCR_IMAGE="ghcr.io/${REPO_LOWER}"
-          TAGS="${GHCR_IMAGE}:${TAG_CLEAN}"
-          if [ "$TAG_CLEAN" != "latest" ]; then
-            TAGS="${TAGS},${GHCR_IMAGE}:latest"
-          fi
-          echo "ghcr_image=${GHCR_IMAGE}" >> "$GITHUB_OUTPUT"
-          echo "primary_tag=${TAG_CLEAN}" >> "$GITHUB_OUTPUT"
-          echo "pull_image=${GHCR_IMAGE}:${TAG_CLEAN}" >> "$GITHUB_OUTPUT"
-
-          PLATFORMS="${{ github.event.inputs.platforms }}"
+          PLATFORMS="$INPUT_PLATFORMS"
           [ -z "$PLATFORMS" ] && PLATFORMS="linux/amd64"
-          echo "platforms=${PLATFORMS}" >> "$GITHUB_OUTPUT"
 
-          if [ -n "${{ secrets.DOCKERHUB_USERNAME }}" ] && [ -n "${{ secrets.DOCKERHUB_TOKEN }}" ]; then
-            DH_USER=$(printf '%s' "${{ secrets.DOCKERHUB_USERNAME }}" | tr '[:upper:]' '[:lower:]')
-            REPO_NAME=$(printf '%s' "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')
-            DH_IMAGE="${DH_USER}/${REPO_NAME}"
-            TAGS="${TAGS},${DH_IMAGE}:${TAG_CLEAN}"
-            if [ "$TAG_CLEAN" != "latest" ]; then
-              TAGS="${TAGS},${DH_IMAGE}:latest"
-            fi
-            echo "dockerhub_image=${DH_IMAGE}:${TAG_CLEAN}" >> "$GITHUB_OUTPUT"
+          PUSH_MODE="$INPUT_PUSH_MODE"
+          [ -z "$PUSH_MODE" ] && PUSH_MODE="auto"
+
+          GHCR_IMAGE="ghcr.io/${REPO_LOWER}"
+          GHCR_TAGS="${GHCR_IMAGE}:${TAG_CLEAN}"
+          if [ "$TAG_CLEAN" != "latest" ]; then
+            GHCR_TAGS="${GHCR_TAGS},${GHCR_IMAGE}:latest"
           fi
 
-          echo "all_tags=${TAGS}" >> "$GITHUB_OUTPUT"
+          HAS_DOCKERHUB="false"
+          DH_IMAGE=""
+          DH_TAGS=""
+          if [ -n "$DH_USER_RAW" ] && [ -n "$DH_TOKEN_RAW" ]; then
+            DH_USER=$(printf '%s' "$DH_USER_RAW" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9._-')
+            if [ -n "$DH_USER" ]; then
+              HAS_DOCKERHUB="true"
+              DH_IMAGE="${DH_USER}/${REPO_NAME_LOWER}:${TAG_CLEAN}"
+              DH_TAGS="${DH_USER}/${REPO_NAME_LOWER}:${TAG_CLEAN}"
+              if [ "$TAG_CLEAN" != "latest" ]; then
+                DH_TAGS="${DH_TAGS},${DH_USER}/${REPO_NAME_LOWER}:latest"
+              fi
+            fi
+          fi
+
+          {
+            echo "repo_full=${REPO_FULL}"
+            echo "repo_name=${REPO_NAME_RAW}"
+            echo "repo_name_lower=${REPO_NAME_LOWER}"
+            echo "ghcr_image=${GHCR_IMAGE}"
+            echo "primary_tag=${TAG_CLEAN}"
+            echo "pull_image=${GHCR_IMAGE}:${TAG_CLEAN}"
+            echo "ghcr_tags=${GHCR_TAGS}"
+            echo "platforms=${PLATFORMS}"
+            echo "push_mode=${PUSH_MODE}"
+            echo "has_dockerhub=${HAS_DOCKERHUB}"
+            echo "dockerhub_image=${DH_IMAGE}"
+            echo "dh_tags=${DH_TAGS}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU (multi-arch only)
         if: contains(steps.meta.outputs.platforms, 'arm64')
@@ -88,54 +124,195 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Build and verify Docker image
+        id: build_check
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ steps.meta.outputs.platforms }}
+          push: false
+          load: ${{ !contains(steps.meta.outputs.platforms, ',') }}
+          tags: ${{ steps.meta.outputs.pull_image }}
+          provenance: false
+          sbom: false
+
       - name: Log in to GitHub Container Registry (GHCR)
+        if: steps.build_check.outcome == 'success' && steps.meta.outputs.push_mode != 'build_only'
+        id: ghcr_login
+        continue-on-error: true
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Log in to Docker Hub (optional when secrets configured)
-        if: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Build and push Docker image
+      - name: Push image to GHCR
+        if: steps.build_check.outcome == 'success' && steps.meta.outputs.push_mode != 'build_only' && steps.ghcr_login.outcome == 'success'
+        id: ghcr_push
+        continue-on-error: true
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           platforms: ${{ steps.meta.outputs.platforms }}
           push: true
-          tags: ${{ steps.meta.outputs.all_tags }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: ${{ steps.meta.outputs.ghcr_tags }}
           provenance: false
           sbom: false
 
-      - name: Write deployment summary
+      - name: Log in to Docker Hub (optional when secrets configured)
+        if: steps.build_check.outcome == 'success' && steps.meta.outputs.push_mode != 'build_only' && steps.meta.outputs.has_dockerhub == 'true'
+        id: dh_login
+        continue-on-error: true
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image to Docker Hub (optional)
+        if: steps.build_check.outcome == 'success' && steps.meta.outputs.push_mode != 'build_only' && steps.dh_login.outcome == 'success'
+        id: dh_push
+        continue-on-error: true
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ steps.meta.outputs.platforms }}
+          push: true
+          tags: ${{ steps.meta.outputs.dh_tags }}
+          provenance: false
+          sbom: false
+
+      - name: Output Docker commands & deployment summary
+        id: summary
+        if: always()
         shell: bash
+        env:
+          REPO_FULL: ${{ steps.meta.outputs.repo_full }}
+          REPO_NAME: ${{ steps.meta.outputs.repo_name }}
+          PULL_IMAGE: ${{ steps.meta.outputs.pull_image }}
+          DOCKERHUB_IMAGE: ${{ steps.meta.outputs.dockerhub_image }}
+          HAS_DOCKERHUB: ${{ steps.meta.outputs.has_dockerhub }}
+          PUSH_MODE: ${{ steps.meta.outputs.push_mode }}
+          BUILD_OUTCOME: ${{ steps.build_check.outcome }}
+          GHCR_LOGIN_OUTCOME: ${{ steps.ghcr_login.outcome }}
+          GHCR_PUSH_OUTCOME: ${{ steps.ghcr_push.outcome }}
+          DH_PUSH_OUTCOME: ${{ steps.dh_push.outcome }}
+          SERVER_URL: ${{ github.server_url }}
         run: |
+          SUMMARY_TMP=$(mktemp)
           {
-            echo "## fox3 Docker 镜像构建与推送成功"
+            echo "## fox3 Docker 构建与完整部署命令"
             echo ""
-            echo "### 一键粘贴镜像名称（已自动转为全小写）"
+            echo "| 检查项 | 状态 |"
+            echo "| :--- | :--- |"
+            echo "| Dockerfile 镜像构建 | \`${BUILD_OUTCOME:-unknown}\` |"
+            echo "| GHCR 镜像推送 (\`ghcr.io\`) | \`${GHCR_PUSH_OUTCOME:-skipped}\` |"
+            if [ "$HAS_DOCKERHUB" = "true" ]; then
+              echo "| Docker Hub 推送 | \`${DH_PUSH_OUTCOME:-skipped}\` |"
+            fi
+            echo ""
+
+            if [ "$PUSH_MODE" != "build_only" ] && [ "$GHCR_PUSH_OUTCOME" != "success" ] && [ "$DH_PUSH_OUTCOME" != "success" ]; then
+              echo "> **镜像推送提醒**：如果上方 GHCR 推送为 \`failure\`，通常是因为仓库尚未授予 Actions 写入 Packages 的权限。请打开仓库 **Settings → Actions → General → Workflow permissions**，勾选 **Read and write permissions** 并点击 Save 后重跑一次工作流即可成功推送。若你直接使用下方「源码构建命令」，则无需等待推送！"
+              echo ""
+            fi
+
+            echo "### 1. 一键粘贴镜像名称（Cloady.io / 独角鲸 / ClawCloud / Zeabur）"
             echo '```text'
-            echo "${{ steps.meta.outputs.pull_image }}"
+            echo "${PULL_IMAGE}"
             echo '```'
-            if [ -n "${{ steps.meta.outputs.dockerhub_image }}" ]; then
+            if [ -n "$DOCKERHUB_IMAGE" ]; then
               echo ""
               echo "### Docker Hub 镜像名称（国内平台推荐）"
               echo '```text'
-              echo "${{ steps.meta.outputs.dockerhub_image }}"
+              echo "${DOCKERHUB_IMAGE}"
               echo '```'
             fi
+
             echo ""
-            echo "### Cloady.io / 独角鲸 / ClawCloud / Zeabur / VPS 部署必填检查清单"
-            echo "1. **公开镜像权限（最重要！）**：首次推送到 \`ghcr.io\` 时仓库包默认为 **Private（私有）**，外部平台会报错 \`pull access denied\` / \`unauthorized\`。请打开 GitHub 个人主页 -> **Packages** -> 点击对应镜像包 -> **Package settings** -> **Change visibility** -> 改为 **Public（公开）**。"
-            echo "2. **容器端口**：填写 \`80\`（内置健康检查 \`/api/health\`）。"
+            echo "### 2. 完整 Docker 拉取与一键启动命令（直接复制粘贴到 VPS 终端）"
+            echo '```bash'
+            echo "docker pull ${PULL_IMAGE}"
+            echo "docker rm -f fox3 2>/dev/null || true"
+            echo "docker run -d --name fox3 --restart always \\"
+            echo "  -p 8080:80 \\"
+            echo "  -v /opt/fox3-data:/app/.data \\"
+            echo "  -e ADMIN_USERNAME=fox \\"
+            echo "  -e ADMIN_PASSWORD=\"请修改为至少6位管理员密码\" \\"
+            echo "  -e ADMIN_SESSION_SECRET=\"请修改为至少32位随机密钥1234567890abcdef\" \\"
+            echo "  ${PULL_IMAGE}"
+            echo '```'
+
+            if [ -n "$DOCKERHUB_IMAGE" ]; then
+              echo ""
+              echo "### 2B. Docker Hub 一键启动命令（可选）"
+              echo '```bash'
+              echo "docker pull ${DOCKERHUB_IMAGE}"
+              echo "docker rm -f fox3 2>/dev/null || true"
+              echo "docker run -d --name fox3 --restart always \\"
+              echo "  -p 8080:80 \\"
+              echo "  -v /opt/fox3-data:/app/.data \\"
+              echo "  -e ADMIN_USERNAME=fox \\"
+              echo "  -e ADMIN_PASSWORD=\"请修改为至少6位管理员密码\" \\"
+              echo "  -e ADMIN_SESSION_SECRET=\"请修改为至少32位随机密钥1234567890abcdef\" \\"
+              echo "  ${DOCKERHUB_IMAGE}"
+              echo '```'
+            fi
+
+            echo ""
+            echo "### 3. 本地 / VPS 源码直接构建完整命令（无需远程镜像仓库）"
+            echo '```bash'
+            echo "git clone ${SERVER_URL}/${REPO_FULL}.git && cd ${REPO_NAME}"
+            echo "docker build -t fox3:latest ."
+            echo "docker rm -f fox3 2>/dev/null || true"
+            echo "docker run -d --name fox3 --restart always \\"
+            echo "  -p 8080:80 \\"
+            echo "  -v /opt/fox3-data:/app/.data \\"
+            echo "  -e ADMIN_USERNAME=fox \\"
+            echo "  -e ADMIN_PASSWORD=\"请修改为至少6位管理员密码\" \\"
+            echo "  -e ADMIN_SESSION_SECRET=\"请修改为至少32位随机密钥1234567890abcdef\" \\"
+            echo "  fox3:latest"
+            echo '```'
+            echo ""
+            echo "### 4. Docker Compose 一键编排启动命令"
+            echo '```bash'
+            echo "ADMIN_PASSWORD=\"请修改为至少6位管理员密码\" \\"
+            echo "ADMIN_SESSION_SECRET=\"请修改为至少32位随机密钥1234567890abcdef\" \\"
+            echo "docker compose up -d --build"
+            echo '```'
+            echo ""
+            echo "### 5. 外部平台拉取必读清单（Cloady.io / 独角鲸 / ClawCloud / Zeabur）"
+            echo "1. **公开镜像权限（最重要！）**：首次推送到 \`ghcr.io\` 时仓库包默认为 **Private（私有）**，外部平台会报错 \`pull access denied\`。请打开 GitHub 个人主页 → **Packages** → 点击对应镜像包 → **Package settings** → **Change visibility** → 改为 **Public（公开）**。"
+            echo "2. **容器端口**：填写 \`80\`（内置健康检查路径 \`/api/health\`）。"
             echo "3. **数据持久化挂载目录**：将持久卷挂载到 \`/app/.data\`。"
             echo "4. **必需环境变量**：\`ADMIN_USERNAME=fox\`、\`ADMIN_PASSWORD=<至少6位密码>\`、\`ADMIN_SESSION_SECRET=<至少32位随机字符>\`。"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } > "$SUMMARY_TMP"
+
+          cat "$SUMMARY_TMP"
+          cat "$SUMMARY_TMP" >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$SUMMARY_TMP"
+
+      - name: Verify final build and push status
+        shell: bash
+        env:
+          BUILD_OUTCOME: ${{ steps.build_check.outcome }}
+          PUSH_MODE: ${{ steps.meta.outputs.push_mode }}
+          GHCR_PUSH_OUTCOME: ${{ steps.ghcr_login.outcome }}/${{ steps.ghcr_push.outcome }}
+          DH_PUSH_OUTCOME: ${{ steps.dh_push.outcome }}
+        run: |
+          if [ "$BUILD_OUTCOME" != "success" ]; then
+            echo "::error::Dockerfile 构建失败，请查看 Build and verify Docker image 步骤日志。"
+            exit 1
+          fi
+          if [ "$PUSH_MODE" = "build_only" ]; then
+            echo "build_only 模式构建成功，完整 Docker 命令已输出到 Summary 与运行日志。"
+            exit 0
+          fi
+          if [ "$GHCR_PUSH_OUTCOME" = "success/success" ] || [ "$DH_PUSH_OUTCOME" = "success" ]; then
+            echo "Docker 镜像构建与推送均已成功，完整 Docker 命令已输出到 Summary 与运行日志。"
+            exit 0
+          fi
+          echo "::warning::Docker 镜像本地构建已通过，完整 docker build / docker run / docker pull 命令已输出到 Summary。但远程仓库推送未成功（通常是仓库 Settings -> Actions -> General -> Workflow permissions 未勾选 Read and write permissions）。"
+          exit 1

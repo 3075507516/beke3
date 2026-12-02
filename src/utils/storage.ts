@@ -154,6 +154,9 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   deviceView: 'responsive',
   mobileTheme: 'aurora-mobile',
   fontFamily: 'default',
+  fontScale: 'md',
+  nightMode: false,
+  buttonStyle: 'rounded',
   customFontName: '',
   customFontUrl: '',
 };

@@ -45,13 +45,13 @@ export const GuideSection: React.FC = () => {
       <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2" aria-label="功能使用说明">
         {[
           ['登录与注册', '支持用户名密码注册及邮箱验证码注册；忘记密码可用注册邮箱验证码重置。管理员登录依赖服务端 ADMIN_PASSWORD 与 ADMIN_SESSION_SECRET。纯静态托管没有后端 API，不能提供真实账户与鉴权。'],
-          ['设置、主题与字体', '设置区可调整主题配色、背景、透明卡片与隐私选项；提供预置主题和安全的主题 JSON 导入。系统默认字体、楷书、幼圆、秦篆可切换；自定义字体保存在本机 IndexedDB，并可尝试上传到对象存储以便跨设备使用。'],
+          ['设置、主题、字体与夜间模式', '设置区可调整主题配色、背景、透明卡片、6 种全局按键风格、文字大小（小/标准/大/特大）以及设置区右侧「夜间模式」切换按键；提供预置主题和安全的主题 JSON 导入。默认字体、楷书、幼圆、秦篆可切换；自定义字体保存在本机 IndexedDB，并可尝试上传到对象存储以便跨设备使用。'],
           ['博客、书籍、相册与影音', '已发布博客、书架、照片与媒体目录通过全栈后端同步；附件本体需 R2 或兼容对象存储。相册优先加载缩略图，原图按需打开。仅前端静态部署不具备这些服务端同步和上传能力。'],
           ['商品商城、订单与订单回收站', '管理员可维护商品目录，访客可按站点配置浏览并下单；支付及订单状态更新需要部署对应服务端 API 和支付网关凭据。订单可先移入回收站；在回收站可逐笔恢复或永久删除，也可勾选多笔批量删除。永久删除不可恢复，支付审计记录仍保留。'],
           ['邮件中枢与同步记事本', '邮件中枢提供发信配置、收信/邮件查看等能力，验证码及业务邮件需要服务端环境变量与邮件供应商配置。同步记事本仅管理员会话可读写，保存到 D1；支持多条文字及图片 URL，图片上传依赖对象存储。'],
           ['站长对话板、网站与图床', '登录用户可在设置区与站长进行持久对话，消息保存在服务端数据库；支持文字、图片和常见文件附件（单个附件最多 20 MiB，每条消息最多 5 个，合计最多 25 MiB）。图片/文件先上传到已配置的持久对象存储，再以链接发送；若上传只能保存到本机缓存，不能作为跨设备附件发送。网站/图床区用于管理和浏览网址、书签；图床上传和跨设备文件读取依赖后端与对象存储。'],
-          ['其它文件与网站书签高级功能', '网站与图床中心右侧新增「其它文件区」，支持上传/下载 APK、压缩包等任意文件（支持 4 种视图、搜索、批量打包下载与删除存储桶原文件，并带管理员「非管理员可见」开关）。网站书签支持搜索、倒序/顺序排序、批量删除、中图/小图手机视图、一键获取站点 Logo（默认关闭显示以省流；带 logo 书签上传和下载更费流量）。'],
-          ['Docker 工作流、Cloady.io 拉取与独角鲸部署', '仓库已内置 .github/workflows/docker-publish.yml：在 GitHub 仓库 Actions 一键触发运行工作流即可自动构建并推送全小写镜像（ghcr.io/<用户名>/<仓库名>:latest）。Cloady.io / 独角鲸拉取失败时，务必到 GitHub Packages 将镜像可见性改为 Public、确保仓库权限开启 Read and write、端口填 80、挂载卷填 /app/.data。'],
+          ['其它文件与网站书签高级功能', '网站与图床中心右侧的「其它文件区」支持上传/下载 APK、压缩包等任意文件，完整保留原文件名与格式、展示各格式示意图并支持在线「改名」；带 4 种视图、搜索、批量打包删除（同步删除存储桶原文件）和「非管理员可见」开关。网站书签支持搜索、正/倒序排序、批量选择后「批量获取 Logo」与「一键去除 Logo」，开启「显示 Logo」后 Logo 铺满整张海报画幅。'],
+          ['Docker 工作流、Cloady.io 拉取与独角鲸部署', '仓库内置 .github/workflows/docker-publish.yml 已移除易失败的 GHA 缓存并修复推送判断：在 GitHub 仓库 Actions 运行工作流即可自动构建并生成完整可复制的 docker pull / docker run / docker build / docker compose 部署命令及全小写镜像名。Cloady.io / 独角鲸拉取需确保镜像在 GitHub Packages 为 Public、仓库开启 Read and write、端口 80、挂载 /app/.data。'],
           ['备份、支付、VPS 独立服务器与部署', 'WebDAV 备份适合小型结构化内容。Cloudflare Pages 全栈需 Functions、D1（DB）及按需 R2/KV；独立 VPS 服务器或独角鲸等容器平台可直接运行内置 Docker 镜像（端口 80，持久目录 /app/.data），内置 SQLite+R2 兼容层零外部绑定即可全栈运行。'],
         ].map(([title, body]) => <details key={title} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <summary className="cursor-pointer list-none px-4 py-3 font-semibold text-slate-900 marker:hidden dark:text-slate-100">{title}<span className="float-right text-sky-600" aria-hidden="true">＋</span></summary>
@@ -75,13 +75,18 @@ export const GuideSection: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-2.5">
             <h4 className="font-bold text-slate-900 dark:text-slate-100">
-              一、GitHub Actions Docker 工作流运行方法（支持一键粘贴镜像名）
+              一、GitHub Actions Docker 工作流运行方法（自动生成完整 Docker 命令）
             </h4>
             <ol className="list-decimal list-inside space-y-1.5">
-              <li>将最新代码保存到你的 GitHub 仓库（已内置 <code>.github/workflows/docker-publish.yml</code>，且已关闭不兼容小型容器平台的 provenance/sbom 索引）。</li>
-              <li><b>检查工作流写权限（防失败关键）：</b>打开 GitHub 仓库 → <b>Settings</b> → <b>Actions</b> → <b>General</b> → 拉到底部 <b>Workflow permissions</b>，勾选 <b>Read and write permissions</b> 并保存（否则推送 GHCR 会报 <code>403 Forbidden</code>）。</li>
-              <li><b>触发构建：</b>每次向 <code>main</code>/<code>master</code> 推送会自动构建；也可点击仓库顶部 <b>Actions</b> → 选择左侧 <b>Docker Build &amp; Publish</b> → 点击右侧 <b>Run workflow</b>（默认 <code>latest</code> 与 <code>linux/amd64</code>，约 1 分钟完成）。</li>
-              <li><b>获取可一键粘贴的镜像名称：</b>工作流跑通后点开该次运行记录，页面底部的 Summary 会直接生成<b>全小写</b>镜像地址，例如：<br /><code className="text-rose-500 font-mono font-bold break-all">ghcr.io/你的小写用户名/fox3:latest</code></li>
+              <li>将最新代码保存到你的 GitHub 仓库（内置 <code>.github/workflows/docker-publish.yml</code> 已移除易出错的 GHA 缓存机制与脚本变量问题，并关闭不兼容小型容器平台的 provenance/sbom 索引）。</li>
+              <li><b>检查工作流写权限（防推送失败关键）：</b>打开 GitHub 仓库 → <b>Settings</b> → <b>Actions</b> → <b>General</b> → 拉到底部 <b>Workflow permissions</b>，勾选 <b>Read and write permissions</b> 并保存（若暂未开启也可在手动运行工作流时选 <code>build_only</code> 模式生成全部 Docker 命令）。</li>
+              <li><b>触发构建与命令生成：</b>每次向 <code>main</code>/<code>master</code> 推送会自动运行；也可点击仓库顶部 <b>Actions</b> → <b>Docker Build &amp; Publish</b> → 点击右侧 <b>Run workflow</b>。</li>
+              <li><b>获取完整 Docker 命令与全小写镜像名：</b>工作流运行后（无论远程推送是否受权限限制），在运行日志与页面底部 <b>Summary</b> 都会直接生成：
+                <ul className="list-disc list-inside pl-4 mt-1 text-slate-500 dark:text-slate-400">
+                  <li>全小写镜像名：<code className="text-rose-500 font-mono font-bold break-all">ghcr.io/你的小写用户名/fox3:latest</code></li>
+                  <li>完整一键复制命令：<code>docker pull ...</code>、<code>docker run -d ...</code>、<code>docker build ...</code> 与 <code>docker compose up -d --build</code></li>
+                </ul>
+              </li>
               <li><b>支持自动推送的仓库与部署平台：</b>
                 <ul className="list-disc list-inside pl-4 mt-1 text-slate-500 dark:text-slate-400">
                   <li><b>镜像仓库：</b>GitHub Container Registry (<code>ghcr.io</code>，免额外密钥零配置直推)；若在仓库 Secrets 配置 <code>DOCKERHUB_USERNAME</code> 与 <code>DOCKERHUB_TOKEN</code>，工作流还会同步推送到 <b>Docker Hub</b>。</li>

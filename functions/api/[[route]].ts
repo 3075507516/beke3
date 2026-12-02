@@ -1608,7 +1608,7 @@ export const onRequest = async (context: any) => {
         updatedAt INTEGER NOT NULL
       )`).run();
       const publicFields = ['posts', 'books', 'photos', 'photoFolders', 'media', 'otherFiles', 'products', 'websites', 'systemSettings', 'themeMode'];
-      const publicSettings = ['siteName', 'headerTagline', 'shopCategories', 'themeColor', 'customPaletteBg', 'fullBackgroundUrl', 'avatarUrl', 'heroIntroImage', 'heroBadge', 'heroTitle', 'heroSubtitle', 'transparentCards', 'bottomButtonsEnabled', 'hideNonBlogForGuests', 'allowUserMediaManagement', 'allowPublicSitesAccess', 'allowPublicOtherFilesAccess', 'showSiteLogos', 'galleryClearPreview', 'globalTheme', 'deviceView', 'mobileTheme', 'timezone', 'fontFamily', 'customFontName', 'customFontUrl', 'uploadedThemeName'];
+      const publicSettings = ['siteName', 'headerTagline', 'shopCategories', 'themeColor', 'customPaletteBg', 'fullBackgroundUrl', 'avatarUrl', 'heroIntroImage', 'heroBadge', 'heroTitle', 'heroSubtitle', 'transparentCards', 'bottomButtonsEnabled', 'hideNonBlogForGuests', 'allowUserMediaManagement', 'allowPublicSitesAccess', 'allowPublicOtherFilesAccess', 'showSiteLogos', 'galleryClearPreview', 'globalTheme', 'deviceView', 'mobileTheme', 'timezone', 'fontFamily', 'fontScale', 'nightMode', 'buttonStyle', 'customFontName', 'customFontUrl', 'uploadedThemeName'];
       const cleanRecords = (value: unknown, kind: string): any[] => {
         if (!Array.isArray(value)) return [];
         const adminUsername = String(env.ADMIN_USERNAME || 'fox').trim().toLowerCase();
@@ -2434,6 +2434,17 @@ export const onRequest = async (context: any) => {
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers });
 
+    const requestedFilename = String(url.searchParams.get('filename') || '').replace(/[\r\n"\\\/]+/g, '_').trim().slice(0, 180);
+    const buildContentDisposition = (rawName: string): string => {
+      let decoded = rawName || key;
+      try {
+        decoded = decodeURIComponent(decoded);
+      } catch {}
+      const finalName = (requestedFilename || decoded || key).replace(/[\r\n"\\\/]+/g, '_').trim() || 'download.bin';
+      const asciiFallback = finalName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download.bin';
+      return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(finalName)}`;
+    };
+
     // 1. Try fetch from R2
     const readBucket = env.R2_BUCKET || env.R2 || env.BUCKET;
     if (readBucket) {
@@ -2448,7 +2459,7 @@ export const onRequest = async (context: any) => {
 
           if (isDownload) {
             const originalName = object.customMetadata?.originalName || key;
-            responseHeaders.set('Content-Disposition', `attachment; filename="${originalName}"; filename*=UTF-8''${originalName}`);
+            responseHeaders.set('Content-Disposition', buildContentDisposition(originalName));
           }
           return new Response(object.body, { headers: responseHeaders });
         }
@@ -2467,8 +2478,7 @@ export const onRequest = async (context: any) => {
           responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
           const originalName = object.headers.get('x-amz-meta-original-name') || object.headers.get('x-oss-meta-original-name') || key;
           if (isDownload) {
-            const asciiName = key.split('-').slice(2).join('-') || 'download';
-            responseHeaders.set('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${originalName}`);
+            responseHeaders.set('Content-Disposition', buildContentDisposition(originalName));
           }
           return new Response(object.body, { headers: responseHeaders });
         }
@@ -2497,8 +2507,7 @@ export const onRequest = async (context: any) => {
           responseHeaders.set('Content-Length', String(len));
           responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
           if (isDownload) {
-            const safeName = encodeURIComponent(row.name || key);
-            responseHeaders.set('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${safeName}`);
+            responseHeaders.set('Content-Disposition', buildContentDisposition(String(row.name || key)));
           }
           return new Response(bytes.buffer, { headers: responseHeaders });
         }
@@ -2524,8 +2533,7 @@ export const onRequest = async (context: any) => {
             responseHeaders.set('Content-Length', String(len));
             responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
             if (isDownload) {
-              const safeName = encodeURIComponent(fileMeta.name || key);
-              responseHeaders.set('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${safeName}`);
+              responseHeaders.set('Content-Disposition', buildContentDisposition(String(fileMeta.name || key)));
             }
             return new Response(bytes.buffer, { headers: responseHeaders });
           }
@@ -2548,8 +2556,7 @@ export const onRequest = async (context: any) => {
       responseHeaders.set('Content-Length', String(len));
       responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
       if (isDownload) {
-        const safeName = encodeURIComponent(fileMeta.name || key);
-        responseHeaders.set('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${safeName}`);
+        responseHeaders.set('Content-Disposition', buildContentDisposition(String(fileMeta.name || key)));
       }
       return new Response(bytes.buffer, { headers: responseHeaders });
     }
@@ -2604,7 +2611,8 @@ export const onRequest = async (context: any) => {
         }
       };
 
-      const candidates: string[] = [];
+      const appleCandidates: string[] = [];
+      const iconCandidates: string[] = [];
       try {
         const pageRes = await fetchWithTimeout(targetUrl.origin + targetUrl.pathname, 3500, 'text/html,application/xhtml+xml');
         if (pageRes.ok && /text\/html/i.test(pageRes.headers.get('content-type') || '')) {
@@ -2617,16 +2625,21 @@ export const onRequest = async (context: any) => {
             try {
               const resolved = new URL(hrefMatch[1], targetUrl.origin);
               if ((resolved.protocol === 'http:' || resolved.protocol === 'https:') && !isPrivateHost(resolved.hostname)) {
-                candidates.push(resolved.toString());
+                if (/apple-touch-icon/i.test(tag)) appleCandidates.push(resolved.toString());
+                else iconCandidates.push(resolved.toString());
               }
             } catch {}
           }
         }
       } catch {}
 
-      candidates.push(`${targetUrl.origin}/favicon.ico`);
-      candidates.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(targetUrl.hostname)}.ico`);
-      candidates.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(targetUrl.hostname)}&sz=64`);
+      const candidates: string[] = [
+        ...appleCandidates,
+        ...iconCandidates,
+        `https://www.google.com/s2/favicons?domain=${encodeURIComponent(targetUrl.hostname)}&sz=256`,
+        `https://icons.duckduckgo.com/ip3/${encodeURIComponent(targetUrl.hostname)}.ico`,
+        `${targetUrl.origin}/favicon.ico`,
+      ];
 
       const uniqueCandidates = Array.from(new Set(candidates));
       for (const candidate of uniqueCandidates) {

@@ -32,11 +32,31 @@ import {
   Upload,
   LogOut,
 } from 'lucide-react';
-import { GlobalThemeMode, MobileThemeMode } from '../../types';
+import { GlobalThemeMode } from '../../types';
 import { translateInline } from '../../utils/i18n';
 import { SiteOwnerChat } from '../guide/SiteOwnerChat';
 import { getAdminSessionToken } from '../../utils/adminSession';
-import { MOBILE_SKINS, getMobileSkinMeta } from '../../utils/mobileSkins';
+
+const FONT_SCALE_OPTIONS: Array<{ id: 'sm' | 'md' | 'lg' | 'xl'; label: string; px: string; desc: string }> = [
+  { id: 'sm', label: '小号', px: '14px', desc: '高信息密度排版' },
+  { id: 'md', label: '标准', px: '16px', desc: '系统默认均衡字号' },
+  { id: 'lg', label: '大号', px: '18px', desc: '清晰舒适阅读体验' },
+  { id: 'xl', label: '特大', px: '20px', desc: '超大字号手机轻松看清' },
+];
+
+const BUTTON_STYLE_OPTIONS: Array<{
+  id: 'rounded' | 'pill' | 'glass' | 'neobrutal' | 'retro3d' | 'minimal';
+  name: string;
+  desc: string;
+  previewClass: string;
+}> = [
+  { id: 'rounded', name: '默认圆润风', desc: '温和圆角、经典现代扁平质感', previewClass: 'rounded-xl bg-sky-500 text-white' },
+  { id: 'pill', name: '胶囊流光风', desc: '全圆弧胶囊造型与柔和微光阴影', previewClass: 'rounded-full bg-gradient-to-r from-sky-500 to-indigo-500 text-white shadow-md' },
+  { id: 'glass', name: '毛玻璃拟态', desc: '半透明磨砂高光边缘、轻盈透亮', previewClass: 'rounded-2xl bg-sky-500/80 text-white backdrop-blur-md border border-white/40 shadow-inner' },
+  { id: 'neobrutal', name: '波普硬朗风', desc: '粗实黑/霓虹描边与硬朗偏移投影', previewClass: 'rounded-lg bg-amber-300 text-slate-950 border-2 border-slate-950 shadow-[2px_2px_0_#0f172a] font-bold' },
+  { id: 'retro3d', name: '立体浮雕风', desc: '按压回弹 3D 底边厚度感与高光顶边', previewClass: 'rounded-[10px] bg-emerald-500 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_3px_0_#065f46]' },
+  { id: 'minimal', name: '极简线框风', desc: '利落小圆角与干净克制的扁平边框', previewClass: 'rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900' },
+];
 
 export const SettingsSection: React.FC = () => {
   const {
@@ -47,6 +67,10 @@ export const SettingsSection: React.FC = () => {
     logout,
     deviceMode,
     setDeviceMode,
+    darkMode,
+    setDarkMode,
+    fontScale,
+    setFontScale,
     uploadFile,
     deleteUploadedFiles,
     locale,
@@ -90,9 +114,9 @@ export const SettingsSection: React.FC = () => {
   const [isTranslateSaved, setIsTranslateSaved] = useState(false);
   const [storageUsage, setStorageUsage] = useState<{ r2Bytes: number; r2Files: number; d1FallbackBytes: number; d1FallbackFiles: number; exact: boolean; note: string } | null>(null);
   const [storageLoading, setStorageLoading] = useState(false);
-  const [showMobileSkinPicker, setShowMobileSkinPicker] = useState(false);
+  const [showFontScalePicker, setShowFontScalePicker] = useState(false);
   const [cleaningOrphans, setCleaningOrphans] = useState(false);
-  const activeMobileSkin = getMobileSkinMeta(systemSettings.mobileTheme);
+  const activeFontScale = FONT_SCALE_OPTIONS.find(opt => opt.id === fontScale) || FONT_SCALE_OPTIONS[1];
 
   const handleSaveTranslateConfig = () => {
     setTranslateConfig(translateDraft);
@@ -435,7 +459,7 @@ export const SettingsSection: React.FC = () => {
               <span>系统设置与外观隐私控制中枢</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              全站定制调色、手机端时尚皮肤、背景照片、隐私保护与存储云盘管理
+              全站定制调色、文字大小、夜间模式、按键风格、背景照片、隐私保护与存储云盘管理
             </p>
           </div>
 
@@ -474,12 +498,32 @@ export const SettingsSection: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => setShowMobileSkinPicker(prev => !prev)}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 text-sky-700 dark:text-sky-300 text-xs font-semibold rounded-xl transition min-h-[40px]"
-              title="选择并切换 6 款时尚手机界面"
+              onClick={() => setShowFontScalePicker(prev => !prev)}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sky-700 dark:text-sky-300 text-xs font-semibold rounded-xl transition min-h-[40px]"
+              title="调整全站显示文字大小"
             >
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span>手机界面切换 · {activeMobileSkin.name}</span>
+              <Type className="w-4 h-4 shrink-0" />
+              <span>文字大小 · {activeFontScale.label}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !darkMode;
+                setDarkMode(next);
+                updateSystemSettings({ nightMode: next });
+                showToast(next ? '已切换至夜间护眼模式' : '已切换回日间亮色模式', 'info');
+              }}
+              aria-pressed={darkMode}
+              className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border transition min-h-[40px] ${
+                darkMode
+                  ? 'bg-amber-500/15 border-amber-400/50 text-amber-300 hover:bg-amber-500/25'
+                  : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+              }`}
+              title="切换日间 / 夜间模式"
+            >
+              {darkMode ? <Sun className="w-4 h-4 text-amber-400 shrink-0" /> : <Moon className="w-4 h-4 text-indigo-500 shrink-0" />}
+              <span>夜间模式：{darkMode ? '开启' : '关闭'}</span>
             </button>
 
             <button
@@ -493,27 +537,27 @@ export const SettingsSection: React.FC = () => {
           </div>
         </div>
 
-        {showMobileSkinPicker && (
+        {showFontScalePicker && (
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-slate-700 dark:text-slate-200">
-                时尚手机界面皮肤 ({MOBILE_SKINS.length} 款可选，点击立即应用)
+                全站文字大小调整 ({FONT_SCALE_OPTIONS.length} 档可选，点击立即缩放)
               </span>
               <span className="text-[11px] text-slate-400">
-                自动切换至手机端预览并同步至全站设置
+                按比例缩放全站文字，手机端也可轻松看清小字
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {MOBILE_SKINS.map(skin => {
-                const isSelected = activeMobileSkin.id === skin.id;
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {FONT_SCALE_OPTIONS.map(opt => {
+                const isSelected = fontScale === opt.id;
                 return (
                   <button
-                    key={skin.id}
+                    key={opt.id}
                     type="button"
                     onClick={() => {
-                      updateSystemSettings({ mobileTheme: skin.id as MobileThemeMode });
-                      setDeviceMode('mobile');
-                      showToast(`已切换手机界面：${skin.name}`, 'success');
+                      setFontScale(opt.id);
+                      updateSystemSettings({ fontScale: opt.id });
+                      showToast(`已调整全站文字大小：${opt.label} (${opt.px})`, 'success');
                     }}
                     className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
                       isSelected
@@ -522,14 +566,10 @@ export const SettingsSection: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">{skin.name}</span>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="w-3.5 h-3.5 rounded-full border border-black/15" style={{ backgroundColor: skin.canvas }} title="背景色" />
-                        <span className="w-3.5 h-3.5 rounded-full border border-black/15" style={{ backgroundColor: skin.accent }} title="强调色" />
-                        {isSelected && <Check className="w-3.5 h-3.5 text-sky-500" />}
-                      </div>
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">{opt.label} ({opt.px})</span>
+                      {isSelected && <Check className="w-3.5 h-3.5 text-sky-500" />}
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{skin.desc}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{opt.desc}</p>
                   </button>
                 );
               })}
@@ -747,7 +787,52 @@ export const SettingsSection: React.FC = () => {
                 />
               </div>
 
-              {/* Bottom Buttons Master Switch */}
+              {/* 按键风格切换选区 (6 款不同风格按键) */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>风格按键切换区（{BUTTON_STYLE_OPTIONS.length} 款质感可选，全局按键即刻换肤）</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      切换全站导航栏、工具栏与各功能区按钮的形状、描边与立体光影风格。
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {BUTTON_STYLE_OPTIONS.map(styleOpt => {
+                    const active = (systemSettings.buttonStyle || 'rounded') === styleOpt.id;
+                    return (
+                      <button
+                        key={styleOpt.id}
+                        type="button"
+                        data-raw-btn="1"
+                        onClick={() => {
+                          updateSystemSettings({ buttonStyle: styleOpt.id });
+                          showToast(`已切换全局按键风格：${styleOpt.name}`, 'success');
+                        }}
+                        className={`p-3 rounded-2xl border text-left transition flex flex-col justify-between gap-2 cursor-pointer ${
+                          active
+                            ? 'border-sky-500 ring-2 ring-sky-500/30 bg-sky-50/70 dark:bg-sky-950/40'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-sky-400'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100">{styleOpt.name}</span>
+                          {active && <Check className="w-4 h-4 text-sky-500 shrink-0" />}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">{styleOpt.desc}</p>
+                        <div className="pt-1">
+                          <span className={`inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold ${styleOpt.previewClass}`}>
+                            示例按键
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {/* 4. 自定义头像 */}

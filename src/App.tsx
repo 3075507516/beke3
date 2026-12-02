@@ -19,8 +19,6 @@ import { SiteOwnerChat } from './components/guide/SiteOwnerChat';
 import { translateInline } from './utils/i18n';
 import { AuthModal } from './components/modals/AuthModal';
 import { TransferProgressBar } from './components/common/TransferProgressBar';
-import { MOBILE_SKINS, getMobileSkinMeta } from './utils/mobileSkins';
-import { MobileThemeMode } from './types';
 import {
   BookOpen,
   Image as ImageIcon,
@@ -30,11 +28,20 @@ import {
   Bookmark,
   Monitor,
   Smartphone,
-  Sparkles,
   LogOut,
   Check,
   Layers,
+  Type,
+  Moon,
+  Sun,
 } from 'lucide-react';
+
+const FONT_SCALE_OPTIONS: Array<{ id: 'sm' | 'md' | 'lg' | 'xl'; label: string; px: string; desc: string }> = [
+  { id: 'sm', label: '小号', px: '14px', desc: '紧凑高密度阅读' },
+  { id: 'md', label: '标准', px: '16px', desc: '系统默认均衡字号' },
+  { id: 'lg', label: '大号', px: '18px', desc: '清晰护眼轻松浏览' },
+  { id: 'xl', label: '特大', px: '20px', desc: '手机阅读高对比大字' },
+];
 
 const MainLayout: React.FC = () => {
   const {
@@ -44,6 +51,10 @@ const MainLayout: React.FC = () => {
     logout,
     deviceMode,
     setDeviceMode,
+    darkMode,
+    setDarkMode,
+    fontScale,
+    setFontScale,
     themeMode,
     locale,
     t,
@@ -53,7 +64,7 @@ const MainLayout: React.FC = () => {
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
-  const [showUserSkinPicker, setShowUserSkinPicker] = useState<boolean>(false);
+  const [showUserFontPicker, setShowUserFontPicker] = useState<boolean>(false);
 
   const isAdmin = currentUser?.role === 'admin';
   const isGuestRestricted = !currentUser && systemSettings.hideNonBlogForGuests;
@@ -61,7 +72,7 @@ const MainLayout: React.FC = () => {
   const canAccessOtherFiles = isAdmin || (Boolean(systemSettings.allowPublicOtherFilesAccess) && !isGuestRestricted);
   const showBottomDock = Boolean(systemSettings.bottomButtonsEnabled);
   const isMobileUI = deviceMode === 'mobile' || isMobileViewport;
-  const activeMobileSkin = getMobileSkinMeta(systemSettings.mobileTheme);
+  const activeFontScaleMeta = FONT_SCALE_OPTIONS.find(opt => opt.id === fontScale) || FONT_SCALE_OPTIONS[1];
 
   useEffect(() => {
     const onResize = () => setIsMobileViewport(window.innerWidth < 768);
@@ -120,10 +131,10 @@ const MainLayout: React.FC = () => {
   return (
     <div
       className={`min-h-screen w-full max-w-full overflow-x-clip transition-colors duration-200 relative flex flex-col justify-between theme-${themeMode} ${
-        isMobileUI ? `is-mobile-ui mobile-skin-${activeMobileSkin.id}` : ''
-      }`}
+        isMobileUI ? 'is-mobile-ui' : ''
+      } ${darkMode ? 'text-slate-100' : ''}`}
       style={{
-        backgroundColor: systemSettings.customPaletteBg || '#f8fafc',
+        backgroundColor: darkMode ? '#0b1120' : (systemSettings.customPaletteBg || '#f8fafc'),
         backgroundImage: systemSettings.fullBackgroundUrl
           ? `url(${systemSettings.fullBackgroundUrl})`
           : undefined,
@@ -170,8 +181,8 @@ const MainLayout: React.FC = () => {
                     <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
                       {translateInline(locale, '账户与界面设置')}
                     </h2>
-                    <p className="text-xs text-slate-500 mt-0.5 break-words">
-                      {currentUser.username} · {translateInline(locale, '可切换视图模式、时尚手机界面或联系站长')}
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
+                      {currentUser.username} · {translateInline(locale, '可切换视图模式、文字大小、夜间模式或联系站长')}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -205,11 +216,27 @@ const MainLayout: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={() => setShowUserSkinPicker(prev => !prev)}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 text-sky-700 dark:text-sky-300 text-xs font-semibold rounded-xl transition min-h-[40px]"
+                      onClick={() => setShowUserFontPicker(prev => !prev)}
+                      className="flex items-center gap-1.5 px-3 py-2 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sky-700 dark:text-sky-300 text-xs font-semibold rounded-xl transition min-h-[40px]"
+                      title="调整全站文字显示大小"
                     >
-                      <Sparkles className="w-4 h-4 shrink-0" />
-                      <span>手机界面切换 · {activeMobileSkin.name}</span>
+                      <Type className="w-4 h-4 shrink-0" />
+                      <span>文字大小 · {activeFontScaleMeta.label}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDarkMode(!darkMode)}
+                      aria-pressed={darkMode}
+                      className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition min-h-[40px] ${
+                        darkMode
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-300 hover:bg-amber-500/25'
+                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                      }`}
+                      title="切换白天 / 夜间护眼模式"
+                    >
+                      {darkMode ? <Sun className="w-4 h-4 text-amber-400 shrink-0" /> : <Moon className="w-4 h-4 text-indigo-500 shrink-0" />}
+                      <span>夜间模式：{darkMode ? '开启' : '关闭'}</span>
                     </button>
 
                     <button
@@ -223,18 +250,15 @@ const MainLayout: React.FC = () => {
                   </div>
                 </div>
 
-                {showUserSkinPicker && (
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                    {MOBILE_SKINS.map(skin => {
-                      const active = activeMobileSkin.id === skin.id;
+                {showUserFontPicker && (
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {FONT_SCALE_OPTIONS.map(opt => {
+                      const active = fontScale === opt.id;
                       return (
                         <button
-                          key={skin.id}
+                          key={opt.id}
                           type="button"
-                          onClick={() => {
-                            updateSystemSettings({ mobileTheme: skin.id as MobileThemeMode });
-                            setDeviceMode('mobile');
-                          }}
+                          onClick={() => setFontScale(opt.id)}
                           className={`p-3 rounded-2xl border text-left transition ${
                             active
                               ? 'border-sky-500 ring-2 ring-sky-500/30 bg-sky-50/70 dark:bg-sky-950/40'
@@ -242,14 +266,10 @@ const MainLayout: React.FC = () => {
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">{skin.name}</span>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <span className="w-3 h-3 rounded-full border border-black/15" style={{ backgroundColor: skin.canvas }} />
-                              <span className="w-3 h-3 rounded-full border border-black/15" style={{ backgroundColor: skin.accent }} />
-                              {active && <Check className="w-3.5 h-3.5 text-sky-500" />}
-                            </div>
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">{opt.label} ({opt.px})</span>
+                            {active && <Check className="w-3.5 h-3.5 text-sky-500" />}
                           </div>
-                          <p className="text-[11px] text-slate-500 mt-1">{skin.desc}</p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{opt.desc}</p>
                         </button>
                       );
                     })}

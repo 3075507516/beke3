@@ -2,6 +2,7 @@ import React, { useState, useRef, useMemo } from 'react';
 import JSZip from 'jszip';
 import { useApp } from '../../context/AppContext';
 import { OtherFileItem, ViewMode } from '../../types';
+import { SafeImage } from '../common/SafeImage';
 import { resolveFileUrl } from '../../utils/storage';
 import { translateInline } from '../../utils/i18n';
 import {
@@ -18,11 +19,9 @@ import {
   Shield,
   Search,
   X,
-  FileArchive,
-  Smartphone,
-  FileText,
-  File as FileIcon,
   ArrowUpDown,
+  Pencil,
+  Check,
 } from 'lucide-react';
 
 const formatFileSize = (bytes: number): string => {
@@ -33,20 +32,48 @@ const formatFileSize = (bytes: number): string => {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 };
 
-const getExtensionFromName = (filename: string): string => {
+const splitFilename = (filename: string): { stem: string; ext: string } => {
   const clean = filename.split('?')[0].trim();
+  const compoundExts = ['.tar.gz', '.tar.bz2', '.tar.xz', '.tar.zst'];
+  const lower = clean.toLowerCase();
+  for (const compound of compoundExts) {
+    if (lower.endsWith(compound) && clean.length > compound.length) {
+      return {
+        stem: clean.slice(0, clean.length - compound.length),
+        ext: clean.slice(clean.length - compound.length + 1),
+      };
+    }
+  }
   const lastDot = clean.lastIndexOf('.');
-  if (lastDot <= 0 || lastDot === clean.length - 1) return 'FILE';
-  return clean.slice(lastDot + 1).toUpperCase().slice(0, 10);
+  if (lastDot <= 0 || lastDot === clean.length - 1) {
+    return { stem: clean, ext: '' };
+  }
+  return {
+    stem: clean.slice(0, lastDot),
+    ext: clean.slice(lastDot + 1),
+  };
+};
+
+const getExtensionFromName = (filename: string): string => {
+  const { ext } = splitFilename(filename);
+  return ext ? ext.toUpperCase().slice(0, 12) : 'FILE';
 };
 
 const inferCategory = (ext: string): string => {
   const lower = ext.toLowerCase();
   if (['apk', 'aab', 'ipa', 'xapk'].includes(lower)) return '安装包';
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz'].includes(lower)) return '压缩包';
-  if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage'].includes(lower)) return '软件安装';
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'tar.gz', 'tar.bz2', 'tar.xz'].includes(lower)) return '压缩包';
+  if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'iso'].includes(lower)) return '软件安装';
   if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'json'].includes(lower)) return '文档资料';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'].includes(lower)) return '图像素材';
+  if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'mp4', 'mov', 'mkv', 'webm'].includes(lower)) return '音视频';
   return '通用文件';
+};
+
+const isImageFile = (item: OtherFileItem): boolean => {
+  const mime = String(item.mimeType || '').toLowerCase();
+  const ext = (item.extension || getExtensionFromName(item.originalFilename || item.name)).toLowerCase();
+  return mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'].includes(ext);
 };
 
 export const OtherFilesSection: React.FC = () => {
@@ -86,6 +113,8 @@ export const OtherFilesSection: React.FC = () => {
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [customNote, setCustomNote] = useState('');
   const [isUploading, setIsUploading] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const filteredFiles = useMemo(() => {
@@ -109,13 +138,14 @@ export const OtherFilesSection: React.FC = () => {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         const uploaded = await uploadFile(file);
-        const ext = getExtensionFromName(file.name);
+        const rawName = file.name || uploaded.name || `file-${Date.now()}`;
+        const ext = getExtensionFromName(rawName);
         additions.push({
           id: `ofile-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
           ownerId: currentUser?.id,
           ownerUsername: currentUser?.username,
-          name: file.name,
-          originalFilename: file.name,
+          name: rawName,
+          originalFilename: rawName,
           fileUrl: uploaded.url,
           fileSize: file.size,
           mimeType: file.type || 'application/octet-stream',
@@ -128,13 +158,49 @@ export const OtherFilesSection: React.FC = () => {
       }
       setOtherFiles(prev => [...additions, ...prev]);
       setCustomNote('');
-      showToast(`已成功上传 ${additions.length} 个文件`, 'success');
+      showToast(`已按原文件名与格式成功上传 ${additions.length} 个文件`, 'success');
     } catch (error: any) {
       showToast(error?.message || '上传其它文件失败', 'error');
     } finally {
       setIsUploading(false);
       e.target.value = '';
     }
+  };
+
+  const startRename = (item: OtherFileItem) => {
+    setRenamingId(item.id);
+    setRenameDraft(item.originalFilename || item.name || '');
+  };
+
+  const commitRename = (item: OtherFileItem) => {
+    const cleaned = renameDraft.replace(/[\\/:*?"<>|\r\n]+/g, '_').trim();
+    if (!cleaned) {
+      setRenamingId(null);
+      return;
+    }
+    const orig = item.originalFilename || item.name || '';
+    const origParts = splitFilename(orig);
+    const nextParts = splitFilename(cleaned);
+    // Preserve original extension if user omitted an extension while renaming
+    const finalName = !nextParts.ext && origParts.ext ? `${cleaned}.${origParts.ext}` : cleaned;
+    const nextExt = getExtensionFromName(finalName);
+
+    setOtherFiles(prev =>
+      prev.map(entry =>
+        entry.id === item.id
+          ? {
+              ...entry,
+              name: finalName,
+              originalFilename: finalName,
+              extension: nextExt,
+              category: inferCategory(nextExt),
+              updatedAt: Date.now(),
+            }
+          : entry
+      )
+    );
+    setRenamingId(null);
+    showToast(`文件已重命名为：${finalName}`, 'success');
   };
 
   const handleToggleSelect = (id: string) => {
@@ -184,14 +250,16 @@ export const OtherFilesSection: React.FC = () => {
 
   const handleDownloadSingle = async (item: OtherFileItem) => {
     try {
+      const displayName = item.originalFilename || item.name || 'download.bin';
       const resolved = await resolveFileUrl(item.fileUrl);
-      const downloadUrl =
-        resolved.startsWith('/api/files/') && !resolved.includes('download=')
-          ? `${resolved}${resolved.includes('?') ? '&' : '?'}download=1`
-          : resolved;
+      let downloadUrl = resolved;
+      if (resolved.startsWith('/api/files/')) {
+        const sep = resolved.includes('?') ? '&' : '?';
+        downloadUrl = `${resolved}${sep}download=1&filename=${encodeURIComponent(displayName)}`;
+      }
       const anchor = document.createElement('a');
       anchor.href = downloadUrl;
-      anchor.download = item.originalFilename || item.name;
+      anchor.download = displayName;
       anchor.rel = 'noopener noreferrer';
       anchor.click();
     } catch {
@@ -232,34 +300,136 @@ export const OtherFilesSection: React.FC = () => {
     }
   };
 
-  const renderTypeIcon = (item: OtherFileItem, large = false) => {
-    const ext = (item.extension || getExtensionFromName(item.originalFilename || item.name)).toLowerCase();
-    const boxSize = large ? 'w-14 h-14' : 'w-10 h-10';
-    const iconSize = large ? 'w-7 h-7' : 'w-5 h-5';
-    if (['apk', 'aab', 'ipa', 'xapk'].includes(ext)) {
+  const renderSchematicArtwork = (item: OtherFileItem, compact = false) => {
+    const ext = (item.extension || getExtensionFromName(item.originalFilename || item.name)).toUpperCase();
+    const lower = ext.toLowerCase();
+    const isApk = ['apk', 'aab', 'ipa', 'xapk'].includes(lower);
+    const isArchive = ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'tar.gz', 'tar.bz2', 'tar.xz'].includes(lower);
+    const isInstaller = ['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'iso'].includes(lower);
+    const isDoc = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'json'].includes(lower);
+
+    if (isImageFile(item) && item.fileUrl) {
       return (
-        <div className={`${boxSize} rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-300 flex flex-col items-center justify-center shrink-0`}>
-          <Smartphone className={iconSize} />
+        <div className={compact ? 'w-12 h-10 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0 bg-slate-100 dark:bg-slate-800' : 'relative w-full aspect-[16/9] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800'}>
+          <SafeImage src={item.fileUrl} alt={item.originalFilename || item.name} className="w-full h-full object-cover" imageClassName="w-full h-full object-cover" />
+          {!compact && (
+            <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-mono font-bold">
+              {ext}
+            </span>
+          )}
         </div>
       );
     }
-    if (['zip', 'rar', '7z', 'tar', 'gz', 'tgz'].includes(ext)) {
+
+    const palette = isApk
+      ? {
+          bg: 'from-emerald-50 via-teal-50 to-emerald-100/70 dark:from-emerald-950/60 dark:via-teal-950/50 dark:to-emerald-900/40',
+          border: 'border-emerald-200/80 dark:border-emerald-800/70',
+          accent: 'text-emerald-600 dark:text-emerald-300',
+          badge: 'bg-emerald-600 text-white',
+          sub: 'Android / 移动安装包示意图',
+        }
+      : isArchive
+      ? {
+          bg: 'from-amber-50 via-orange-50 to-amber-100/70 dark:from-amber-950/60 dark:via-orange-950/50 dark:to-amber-900/40',
+          border: 'border-amber-200/80 dark:border-amber-800/70',
+          accent: 'text-amber-600 dark:text-amber-300',
+          badge: 'bg-amber-500 text-white',
+          sub: '多层压缩包封箱示意图',
+        }
+      : isInstaller
+      ? {
+          bg: 'from-violet-50 via-indigo-50 to-purple-100/70 dark:from-violet-950/60 dark:via-indigo-950/50 dark:to-purple-900/40',
+          border: 'border-violet-200/80 dark:border-violet-800/70',
+          accent: 'text-violet-600 dark:text-violet-300',
+          badge: 'bg-violet-600 text-white',
+          sub: '系统镜像与安装程序示意图',
+        }
+      : isDoc
+      ? {
+          bg: 'from-sky-50 via-blue-50 to-cyan-100/70 dark:from-sky-950/60 dark:via-blue-950/50 dark:to-cyan-900/40',
+          border: 'border-sky-200/80 dark:border-sky-800/70',
+          accent: 'text-sky-600 dark:text-sky-300',
+          badge: 'bg-sky-600 text-white',
+          sub: '文档与排版资料示意图',
+        }
+      : {
+          bg: 'from-slate-100 via-cyan-50 to-slate-200/60 dark:from-slate-800 dark:via-slate-900 dark:to-slate-800',
+          border: 'border-slate-200 dark:border-slate-700',
+          accent: 'text-slate-600 dark:text-slate-300',
+          badge: 'bg-slate-700 text-white',
+          sub: '数字文件传输封包示意图',
+        };
+
+    if (compact) {
       return (
-        <div className={`${boxSize} rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-300 flex flex-col items-center justify-center shrink-0`}>
-          <FileArchive className={iconSize} />
+        <div className={`w-12 h-10 rounded-xl bg-gradient-to-br ${palette.bg} border ${palette.border} flex flex-col items-center justify-center shrink-0 relative overflow-hidden`}>
+          <span className={`text-[9px] font-mono font-extrabold tracking-tight ${palette.accent}`}>{ext.slice(0, 6)}</span>
+          <span className="w-6 h-1 rounded-full bg-current opacity-20 mt-0.5" />
         </div>
       );
     }
-    if (['pdf', 'doc', 'docx', 'txt', 'md'].includes(ext)) {
-      return (
-        <div className={`${boxSize} rounded-2xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 text-sky-600 dark:text-sky-300 flex flex-col items-center justify-center shrink-0`}>
-          <FileText className={iconSize} />
-        </div>
-      );
-    }
+
     return (
-      <div className={`${boxSize} rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-300 flex flex-col items-center justify-center shrink-0`}>
-        <FileIcon className={iconSize} />
+      <div className={`relative w-full aspect-[16/9] rounded-xl bg-gradient-to-br ${palette.bg} border ${palette.border} overflow-hidden flex items-center justify-between px-4 py-3 select-none`}>
+        {/* Schematic Illustration Vector */}
+        <div className="flex items-center gap-3 min-w-0 z-10">
+          {isApk ? (
+            <svg viewBox="0 0 64 64" className={`w-12 h-12 shrink-0 ${palette.accent}`} fill="none">
+              <rect x="14" y="6" width="36" height="52" rx="7" stroke="currentColor" strokeWidth="2.5" fill="currentColor" fillOpacity="0.08" />
+              <line x1="27" y1="12" x2="37" y2="12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+              <path d="M32 23L42 29V41L32 47L22 41V29L32 23Z" stroke="currentColor" strokeWidth="2.2" fill="currentColor" fillOpacity="0.16" />
+              <path d="M22 29L32 35L42 29M32 35V47" stroke="currentColor" strokeWidth="2" />
+            </svg>
+          ) : isArchive ? (
+            <svg viewBox="0 0 64 64" className={`w-12 h-12 shrink-0 ${palette.accent}`} fill="none">
+              <rect x="10" y="12" width="44" height="40" rx="6" stroke="currentColor" strokeWidth="2.5" fill="currentColor" fillOpacity="0.1" />
+              <line x1="10" y1="24" x2="54" y2="24" stroke="currentColor" strokeWidth="2" />
+              <rect x="28" y="12" width="8" height="28" rx="2" stroke="currentColor" strokeWidth="2" fill="currentColor" fillOpacity="0.2" />
+              <circle cx="32" cy="34" r="2" fill="currentColor" />
+              <path d="M28 17H36M28 21H36" stroke="currentColor" strokeWidth="1.6" />
+            </svg>
+          ) : isInstaller ? (
+            <svg viewBox="0 0 64 64" className={`w-12 h-12 shrink-0 ${palette.accent}`} fill="none">
+              <rect x="8" y="10" width="48" height="42" rx="6" stroke="currentColor" strokeWidth="2.5" fill="currentColor" fillOpacity="0.08" />
+              <line x1="8" y1="20" x2="56" y2="20" stroke="currentColor" strokeWidth="2" />
+              <circle cx="15" cy="15" r="1.8" fill="currentColor" />
+              <circle cx="21" cy="15" r="1.8" fill="currentColor" />
+              <path d="M32 27V41M26 35L32 41L38 35" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+              <line x1="22" y1="45" x2="42" y2="45" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+            </svg>
+          ) : isDoc ? (
+            <svg viewBox="0 0 64 64" className={`w-12 h-12 shrink-0 ${palette.accent}`} fill="none">
+              <path d="M16 8H40L50 18V54C50 55.1 49.1 56 48 56H16C14.9 56 14 55.1 14 54V10C14 8.9 14.9 8 16 8Z" stroke="currentColor" strokeWidth="2.5" fill="currentColor" fillOpacity="0.08" />
+              <path d="M40 8V18H50" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
+              <line x1="21" y1="27" x2="43" y2="27" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+              <line x1="21" y1="35" x2="43" y2="35" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+              <line x1="21" y1="43" x2="34" y2="43" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 64 64" className={`w-12 h-12 shrink-0 ${palette.accent}`} fill="none">
+              <rect x="12" y="10" width="40" height="44" rx="6" stroke="currentColor" strokeWidth="2.5" fill="currentColor" fillOpacity="0.08" />
+              <path d="M22 26H42M22 34H38M22 42H32" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+            </svg>
+          )}
+
+          <div className="min-w-0 space-y-1">
+            <span className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-mono font-bold shadow-xs ${palette.badge}`}>
+              .{ext}
+            </span>
+            <p className={`text-[11px] font-semibold truncate ${palette.accent}`}>
+              {item.category || inferCategory(ext)}
+            </p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              {palette.sub}
+            </p>
+          </div>
+        </div>
+
+        {/* Corner Format Watermark */}
+        <div className={`text-2xl font-black font-mono opacity-10 tracking-tighter pointer-events-none shrink-0 ${palette.accent}`}>
+          {ext.slice(0, 5)}
+        </div>
       </div>
     );
   };
@@ -325,7 +495,7 @@ export const OtherFilesSection: React.FC = () => {
                 }`}
               >
                 <Shield className="w-3 h-3" />
-                <span>{systemSettings.allowPublicOtherFilesAccess ? '已开启公开下载 · 删除限授权' : '管理员专属文件区'}</span>
+                <span>{systemSettings.allowPublicOtherFilesAccess ? '已开启公开下载 · 编辑限授权' : '管理员专属文件区'}</span>
               </div>
 
               {isAdmin && (
@@ -346,7 +516,7 @@ export const OtherFilesSection: React.FC = () => {
               <span>其它文件区（APK / 压缩包 / 通用软件与资料）</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 break-words">
-              支持上传并保留原文件名，支持 4 种列表/网格模式、批量下载 ZIP 与联动清理存储桶彻底删除
+              严格按原文件名称与格式上传下载，自带格式示意图预览、在线重命名、4 种视图、打包下载与存储桶同步彻底删除
             </p>
           </div>
 
@@ -519,6 +689,7 @@ export const OtherFilesSection: React.FC = () => {
             const isSelected = selectedIds.includes(item.id);
             const displayName = item.originalFilename || item.name;
             const extLabel = (item.extension || getExtensionFromName(displayName)).toUpperCase();
+            const isRenaming = renamingId === item.id;
 
             if (currentViewMode === 'small') {
               return (
@@ -540,29 +711,63 @@ export const OtherFilesSection: React.FC = () => {
                     >
                       {isSelected ? <CheckSquare className="w-4 h-4 text-indigo-500" /> : <Square className="w-4 h-4" />}
                     </button>
-                    {renderTypeIcon(item, false)}
+                    {renderSchematicArtwork(item, true)}
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                          {displayName}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono text-slate-500 shrink-0">
-                          {extLabel}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {formatFileSize(item.fileSize)} • {new Date(item.createdAt).toLocaleDateString()}
-                        {item.description ? ` • ${item.description}` : ''}
-                      </p>
+                      {isRenaming ? (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={renameDraft}
+                            onChange={e => setRenameDraft(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') commitRename(item);
+                              if (e.key === 'Escape') setRenamingId(null);
+                            }}
+                            autoFocus
+                            className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-sky-400 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                          />
+                          <button type="button" onClick={() => commitRename(item)} className="p-1 rounded-lg bg-sky-500 text-white" title="保存新名称">
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button type="button" onClick={() => setRenamingId(null)} className="p-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200" title="取消">
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                              {displayName}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono text-slate-500 shrink-0">
+                              {extLabel}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                            {formatFileSize(item.fileSize)} • {new Date(item.createdAt).toLocaleDateString()}
+                            {item.description ? ` • ${item.description}` : ''}
+                          </p>
+                        </>
+                      )}
                     </div>
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {canManageFile(item) && !isRenaming && (
+                      <button
+                        type="button"
+                        onClick={() => startRename(item)}
+                        className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-500"
+                        title="修改文件名称"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleDownloadSingle(item)}
                       className="p-2 rounded-lg text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40"
-                      title={tx('下载原文件')}
+                      title={tx('按原名称和格式下载')}
                     >
                       <Download className="w-4 h-4" />
                     </button>
@@ -584,7 +789,7 @@ export const OtherFilesSection: React.FC = () => {
             return (
               <div
                 key={item.id}
-                className={`p-4 rounded-2xl border shadow-sm flex flex-col justify-between gap-3 min-w-0 transition hover:shadow-md ${
+                className={`p-3.5 sm:p-4 rounded-2xl border shadow-sm flex flex-col justify-between gap-3 min-w-0 transition hover:shadow-md ${
                   isSelected ? 'ring-2 ring-indigo-500' : ''
                 } ${
                   systemSettings.transparentCards
@@ -592,35 +797,58 @@ export const OtherFilesSection: React.FC = () => {
                     : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2 min-w-0">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {renderTypeIcon(item, currentViewMode === 'big')}
-                    <div className="min-w-0">
-                      <span className="inline-block px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-[10px] font-mono font-semibold text-indigo-600 dark:text-indigo-300">
-                        {extLabel} · {item.category || inferCategory(extLabel)}
-                      </span>
-                      <p className="text-[11px] text-slate-400 mt-0.5">{formatFileSize(item.fileSize)}</p>
-                    </div>
+                <div className="space-y-2.5">
+                  <div className="relative">
+                    {renderSchematicArtwork(item, false)}
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSelect(item.id)}
+                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-white/85 dark:bg-slate-900/85 border border-slate-200/70 dark:border-slate-700 text-slate-500 hover:text-indigo-500 shadow-xs"
+                      aria-label={`选择 ${displayName}`}
+                    >
+                      {isSelected ? <CheckSquare className="w-4 h-4 text-indigo-500" /> : <Square className="w-4 h-4" />}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSelect(item.id)}
-                    className="p-1 text-slate-400 hover:text-indigo-500 shrink-0"
-                    aria-label={`选择 ${displayName}`}
-                  >
-                    {isSelected ? <CheckSquare className="w-4 h-4 text-indigo-500" /> : <Square className="w-4 h-4" />}
-                  </button>
-                </div>
 
-                <div className="min-w-0 space-y-1">
-                  <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 break-all line-clamp-2">
-                    {displayName}
-                  </h3>
-                  {item.description && (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words line-clamp-2">
-                      {item.description}
-                    </p>
-                  )}
+                  <div className="min-w-0 space-y-1.5">
+                    {isRenaming ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={renameDraft}
+                          onChange={e => setRenameDraft(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') commitRename(item);
+                            if (e.key === 'Escape') setRenamingId(null);
+                          }}
+                          autoFocus
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-sky-400 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                        />
+                        <button type="button" onClick={() => commitRename(item)} className="p-1.5 rounded-lg bg-sky-500 text-white" title="保存新名称">
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button type="button" onClick={() => setRenamingId(null)} className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200" title="取消">
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 break-all line-clamp-2">
+                        {displayName}
+                      </h3>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                      <span className="font-mono font-medium text-indigo-600 dark:text-indigo-300">{extLabel}</span>
+                      <span>•</span>
+                      <span>{formatFileSize(item.fileSize)}</span>
+                    </div>
+
+                    {item.description && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words line-clamp-2">
+                        {item.description}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
@@ -628,6 +856,17 @@ export const OtherFilesSection: React.FC = () => {
                     {new Date(item.createdAt).toLocaleDateString()}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {canManageFile(item) && !isRenaming && (
+                      <button
+                        type="button"
+                        onClick={() => startRename(item)}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 text-[11px] font-medium transition"
+                        title="修改文件名称"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>改名</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleDownloadSingle(item)}

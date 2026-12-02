@@ -161,6 +161,8 @@ interface AppContextType {
 
   darkMode: boolean;
   setDarkMode: (dark: boolean) => void;
+  fontScale: 'sm' | 'md' | 'lg' | 'xl';
+  setFontScale: (scale: 'sm' | 'md' | 'lg' | 'xl') => void;
   themeMode: GlobalThemeMode;
   setThemeMode: (mode: GlobalThemeMode) => void;
 
@@ -693,20 +695,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   };
 
-  const [darkMode, setDarkModeState] = useState<boolean>(false);
+  const [darkMode, setDarkModeState] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('fox3_dark_mode');
+      if (saved === 'true' || saved === 'false') return saved === 'true';
+    } catch {}
+    return Boolean(systemSettings.nightMode);
+  });
+
+  const [fontScale, setFontScaleState] = useState<'sm' | 'md' | 'lg' | 'xl'>(() => {
+    try {
+      const saved = localStorage.getItem('fox3_font_scale');
+      if (saved === 'sm' || saved === 'md' || saved === 'lg' || saved === 'xl') return saved;
+    } catch {}
+    return systemSettings.fontScale || 'md';
+  });
 
   const setDarkMode = (dark: boolean) => {
     setDarkModeState(dark);
     try {
-      localStorage.removeItem('fox3_dark_mode');
+      localStorage.setItem('fox3_dark_mode', dark ? 'true' : 'false');
     } catch {}
-    document.documentElement.classList.remove('dark');
+  };
+
+  const setFontScale = (scale: 'sm' | 'md' | 'lg' | 'xl') => {
+    setFontScaleState(scale);
+    try {
+      localStorage.setItem('fox3_font_scale', scale);
+    } catch {}
   };
 
   useEffect(() => {
-    // Night mode removed: keep document free of forced dark class
-    document.documentElement.classList.remove('dark');
-  }, []);
+    try {
+      if (localStorage.getItem('fox3_dark_mode') === null && typeof systemSettings.nightMode === 'boolean') {
+        setDarkModeState(systemSettings.nightMode);
+      }
+    } catch {}
+  }, [systemSettings.nightMode]);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('fox3_font_scale') === null && systemSettings.fontScale) {
+        setFontScaleState(systemSettings.fontScale);
+      }
+    } catch {}
+  }, [systemSettings.fontScale]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', Boolean(darkMode));
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const pxMap: Record<'sm' | 'md' | 'lg' | 'xl', string> = {
+      sm: '14px',
+      md: '16px',
+      lg: '18px',
+      xl: '20px',
+    };
+    document.documentElement.style.fontSize = pxMap[fontScale] || '16px';
+    document.documentElement.dataset.fontScale = fontScale;
+  }, [fontScale]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.buttonStyle = systemSettings.buttonStyle || 'rounded';
+  }, [systemSettings.buttonStyle]);
 
   const [deviceMode, setDeviceModeState] = useState<DeviceViewMode>('responsive');
 
@@ -1166,7 +1221,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const buildPublicSiteContentPayload = useCallback(() => {
     const snap = latestSiteDataRef.current;
-    const publicSettingKeys = ['siteName', 'headerTagline', 'shopCategories', 'themeColor', 'customPaletteBg', 'fullBackgroundUrl', 'avatarUrl', 'heroIntroImage', 'heroBadge', 'heroTitle', 'heroSubtitle', 'transparentCards', 'bottomButtonsEnabled', 'hideNonBlogForGuests', 'allowUserMediaManagement', 'allowPublicSitesAccess', 'allowPublicOtherFilesAccess', 'showSiteLogos', 'galleryClearPreview', 'globalTheme', 'deviceView', 'mobileTheme', 'timezone', 'fontFamily', 'customFontName', 'customFontUrl', 'uploadedThemeName'];
+    const publicSettingKeys = ['siteName', 'headerTagline', 'shopCategories', 'themeColor', 'customPaletteBg', 'fullBackgroundUrl', 'avatarUrl', 'heroIntroImage', 'heroBadge', 'heroTitle', 'heroSubtitle', 'transparentCards', 'bottomButtonsEnabled', 'hideNonBlogForGuests', 'allowUserMediaManagement', 'allowPublicSitesAccess', 'allowPublicOtherFilesAccess', 'showSiteLogos', 'galleryClearPreview', 'globalTheme', 'deviceView', 'mobileTheme', 'timezone', 'fontFamily', 'fontScale', 'nightMode', 'buttonStyle', 'customFontName', 'customFontUrl', 'uploadedThemeName'];
     const hasLocalUrl = (value: unknown) => typeof value === 'string' && /^(?:idb_file_|data:|blob:)/i.test(value);
     const removeLocalRefs = (value: string) => value.replace(/(?:idb_file_[\w.-]+|data:[^\s"'<>)]*)/gi, '');
     const publicSettings = Object.fromEntries(publicSettingKeys.filter(key => (snap.systemSettings as any)[key] !== undefined && !hasLocalUrl((snap.systemSettings as any)[key])).map(key => [key, (snap.systemSettings as any)[key]]));
@@ -1908,6 +1963,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setDeviceMode,
         darkMode,
         setDarkMode,
+        fontScale,
+        setFontScale,
         themeMode,
         setThemeMode,
         viewModes,

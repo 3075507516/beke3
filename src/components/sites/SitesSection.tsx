@@ -55,6 +55,7 @@ export const SitesSection: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [fetchingLogoId, setFetchingLogoId] = useState<string | null>(null);
+  const [batchLogoProgress, setBatchLogoProgress] = useState<{ current: number; total: number } | null>(null);
   const [showLogosLocal, setShowLogosLocal] = useState<boolean>(() => Boolean(systemSettings.showSiteLogos));
 
   const posterInputRef = useRef<HTMLInputElement>(null);
@@ -279,13 +280,13 @@ export const SitesSection: React.FC = () => {
           el.src = blobUrl;
         });
         const canvas = document.createElement('canvas');
-        canvas.width = 48;
-        canvas.height = 48;
+        canvas.width = 256;
+        canvas.height = 256;
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.drawImage(img, 0, 0, 48, 48);
+          ctx.drawImage(img, 0, 0, 256, 256);
           const webpBlob =
-            (await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.72))) ||
+            (await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.82))) ||
             (await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png')));
           if (webpBlob && webpBlob.size > 0) {
             const ext = webpBlob.type.includes('webp') ? 'webp' : 'png';
@@ -295,7 +296,7 @@ export const SitesSection: React.FC = () => {
       } finally {
         URL.revokeObjectURL(blobUrl);
       }
-      if (rawBlob.size <= 32 * 1024) {
+      if (rawBlob.size <= 64 * 1024) {
         const ext = contentType.includes('svg') ? 'svg' : contentType.includes('ico') ? 'ico' : 'png';
         return new File([rawBlob], `site-logo-${Date.now()}.${ext}`, { type: contentType || 'image/png' });
       }
@@ -303,6 +304,37 @@ export const SitesSection: React.FC = () => {
     } catch {
       return null;
     }
+  };
+
+  const fetchSiteLogoAssetUrl = async (site: WebSiteItem, token: string): Promise<string> => {
+    const response = await fetch('/api/site-logo', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ url: site.url }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || '无法获取目标网站 Logo');
+    }
+
+    let finalLogoUrl: string | undefined;
+    if (result.base64) {
+      const compressed = await compressLogoToTinyWebp(String(result.base64), String(result.contentType || 'image/png'));
+      if (compressed) {
+        const uploaded = await uploadFile(compressed);
+        finalLogoUrl = uploaded.url;
+      }
+    }
+    if (!finalLogoUrl && result.iconUrl) {
+      finalLogoUrl = String(result.iconUrl);
+    }
+    if (!finalLogoUrl) {
+      throw new Error('目标站点未返回可用的 Logo 图标');
+    }
+    return finalLogoUrl;
   };
 
   const handleFetchSiteLogo = async (site: WebSiteItem) => {
@@ -314,34 +346,7 @@ export const SitesSection: React.FC = () => {
     }
     setFetchingLogoId(site.id);
     try {
-      const response = await fetch('/api/site-logo', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ url: site.url }),
-      });
-      const result = await response.json();
-      if (!response.ok || !result.success) {
-        throw new Error(result.error || '无法获取目标网站 Logo');
-      }
-
-      let finalLogoUrl: string | undefined;
-      if (result.base64) {
-        const tinyFile = await compressLogoToTinyWebp(String(result.base64), String(result.contentType || 'image/png'));
-        if (tinyFile) {
-          const uploaded = await uploadFile(tinyFile);
-          finalLogoUrl = uploaded.url;
-        }
-      }
-      if (!finalLogoUrl && result.iconUrl) {
-        finalLogoUrl = String(result.iconUrl);
-      }
-      if (!finalLogoUrl) {
-        throw new Error('目标站点未返回可用的 Logo 图标');
-      }
-
+      const finalLogoUrl = await fetchSiteLogoAssetUrl(site, token);
       const oldLogo = site.logoUrl;
       setWebsites(prev =>
         prev.map(entry =>
@@ -351,7 +356,7 @@ export const SitesSection: React.FC = () => {
       if (oldLogo && oldLogo !== finalLogoUrl) {
         void deleteUploadedFiles([oldLogo], { exclude: { websiteIds: [site.id] } });
       }
-      showToast('已一键保存超省流小 Logo（开启「显示 Logo」即可查看；带logo书签上传和下载更费流量）', 'success');
+      showToast('已保存站点 Logo（开启「显示 Logo」即可全幅海报显示；带logo书签上传和下载更费流量）', 'success');
     } catch (error: any) {
       showToast(error?.message || '获取网站 Logo 失败', 'error');
     } finally {
@@ -359,14 +364,96 @@ export const SitesSection: React.FC = () => {
     }
   };
 
-  const renderSiteLogo = (site: WebSiteItem, sizeClass = 'w-6 h-6') => {
-    if (!showLogosLocal || !site.logoUrl) return null;
-    return (
-      <div className={`${sizeClass} rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shrink-0`}>
-        <SafeImage src={site.logoUrl} alt={`${site.title} logo`} className="w-full h-full object-contain" />
-      </div>
-    );
+  const handleBatchFetchLogos = async () => {
+    if (!isAdmin || selectedSites.length === 0) return;
+    const token = getAdminSessionToken();
+    if (!token) {
+      showToast('请以管理员身份登录后批量获取 Logo', 'error');
+      return;
+    }
+    const targets = websites.filter(site => selectedSites.includes(site.id));
+    if (targets.length === 0) return;
+
+    setBatchLogoProgress({ current: 0, total: targets.length });
+    let successCount = 0;
+    let failCount = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const site = targets[i];
+        setBatchLogoProgress({ current: i + 1, total: targets.length });
+        try {
+          const finalLogoUrl = await fetchSiteLogoAssetUrl(site, token);
+          const oldLogo = site.logoUrl;
+          setWebsites(prev =>
+            prev.map(entry =>
+              entry.id === site.id ? { ...entry, logoUrl: finalLogoUrl, updatedAt: Date.now() } : entry
+            )
+          );
+          if (oldLogo && oldLogo !== finalLogoUrl) {
+            void deleteUploadedFiles([oldLogo], { exclude: { websiteIds: [site.id] } });
+          }
+          successCount++;
+        } catch {
+          failCount++;
+        }
+      }
+      showToast(
+        failCount > 0
+          ? `批量获取完成：成功 ${successCount} 个，失败 ${failCount} 个（开启「显示 Logo」即可全幅查看）`
+          : `已成功为 ${successCount} 个书签批量获取 Logo（开启「显示 Logo」即可全幅查看）`,
+        successCount > 0 ? 'success' : 'error'
+      );
+    } finally {
+      setBatchLogoProgress(null);
+    }
   };
+
+  const handleClearSingleLogo = (site: WebSiteItem) => {
+    if (!isAdmin || !site.logoUrl) return;
+    const removedUrl = site.logoUrl;
+    setWebsites(prev =>
+      prev.map(entry =>
+        entry.id === site.id ? { ...entry, logoUrl: undefined, updatedAt: Date.now() } : entry
+      )
+    );
+    void deleteUploadedFiles([removedUrl], { exclude: { websiteIds: [site.id] } });
+    showToast(`已去除【${site.title}】的 Logo`, 'info');
+  };
+
+  const handleClearLogos = () => {
+    if (!isAdmin) return;
+    const hasSelection = selectedSites.length > 0;
+    const targets = websites.filter(site =>
+      Boolean(site.logoUrl) && (!hasSelection || selectedSites.includes(site.id))
+    );
+    if (targets.length === 0) {
+      showToast(hasSelection ? '选中的书签均暂无 Logo 可去除' : '当前暂无已保存的 Logo', 'info');
+      return;
+    }
+    const promptMsg = hasSelection
+      ? `确认去除选中的 ${targets.length} 个书签的 Logo 吗？`
+      : `确认一键去除全部 ${targets.length} 个书签已保存的 Logo 吗？`;
+    if (!window.confirm(promptMsg)) return;
+
+    const targetIds = targets.map(site => site.id);
+    const removedUrls = targets.map(site => site.logoUrl).filter((u): u is string => Boolean(u));
+    setWebsites(prev =>
+      prev.map(site =>
+        targetIds.includes(site.id) ? { ...site, logoUrl: undefined, updatedAt: Date.now() } : site
+      )
+    );
+    if (removedUrls.length > 0) {
+      void deleteUploadedFiles(removedUrls, { exclude: { websiteIds: targetIds } });
+    }
+    showToast(`已一键去除 ${targets.length} 个书签的 Logo`, 'success');
+  };
+
+  const getPosterImageSrc = (site: WebSiteItem) =>
+    showLogosLocal && site.logoUrl ? site.logoUrl : site.poster;
+
+  const isShowingLogoPoster = (site: WebSiteItem) =>
+    Boolean(showLogosLocal && site.logoUrl);
 
   if (!canViewSites) {
     return (
@@ -547,13 +634,47 @@ export const SitesSection: React.FC = () => {
               </button>
 
               {isAdmin && selectedSites.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    disabled={Boolean(batchLogoProgress)}
+                    onClick={() => void handleBatchFetchLogos()}
+                    className="flex items-center gap-1 rounded-xl bg-sky-500 hover:bg-sky-600 text-white px-3 py-2 text-xs font-semibold shadow-xs transition disabled:opacity-60"
+                    title="为勾选的所有书签批量抓取并保存网站 Logo"
+                  >
+                    {batchLogoProgress ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>批量获取 ({batchLogoProgress.current}/{batchLogoProgress.total})</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        <span>批量获取 Logo ({selectedSites.length})</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBatchDelete}
+                    className="flex items-center gap-1 rounded-xl bg-rose-500 hover:bg-rose-600 text-white px-3 py-2 text-xs font-semibold shadow-xs transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>批量删除 ({selectedSites.length})</span>
+                  </button>
+                </>
+              )}
+
+              {isAdmin && (
                 <button
                   type="button"
-                  onClick={handleBatchDelete}
-                  className="flex items-center gap-1 rounded-xl bg-rose-500 hover:bg-rose-600 text-white px-3 py-2 text-xs font-semibold shadow-xs transition"
+                  disabled={!websites.some(site => Boolean(site.logoUrl) && (selectedSites.length === 0 || selectedSites.includes(site.id)))}
+                  onClick={handleClearLogos}
+                  className="flex items-center gap-1 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400 px-3 py-2 text-xs font-semibold transition disabled:opacity-40"
+                  title="去除已保存的网站 Logo，恢复显示原海报图"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>批量删除 ({selectedSites.length})</span>
+                  <X className="h-3.5 w-3.5" />
+                  <span>{selectedSites.length > 0 ? '一键去除选中 Logo' : '一键去除 Logo'}</span>
                 </button>
               )}
             </div>
@@ -638,11 +759,12 @@ export const SitesSection: React.FC = () => {
                   : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800'
               }`}
             >
-              <div className="relative aspect-[16/10] overflow-hidden bg-slate-100 dark:bg-slate-800">
+              <div className={`relative aspect-[16/10] overflow-hidden ${isShowingLogoPoster(site) ? 'bg-white dark:bg-slate-800' : 'bg-slate-100 dark:bg-slate-800'}`}>
                 <SafeImage
-                  src={site.poster}
+                  src={getPosterImageSrc(site)}
                   alt={site.title}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  imageClassName="w-full h-full object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent opacity-80" />
 
@@ -688,7 +810,6 @@ export const SitesSection: React.FC = () => {
                 </div>
 
                 <div className="absolute bottom-3 left-4 right-4 flex items-center gap-2 min-w-0">
-                  {renderSiteLogo(site, 'w-7 h-7')}
                   <h3 className="text-base font-bold text-white font-serif-sc drop-shadow-md truncate">
                     {site.title}
                   </h3>
@@ -715,20 +836,33 @@ export const SitesSection: React.FC = () => {
                   <span>{new Date(site.createdAt).toLocaleDateString()}</span>
                   <div className="flex items-center gap-2">
                     {isAdmin && (
-                      <button
-                        type="button"
-                        disabled={fetchingLogoId === site.id}
-                        onClick={() => void handleFetchSiteLogo(site)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-50 text-slate-600 dark:text-slate-300 hover:text-sky-600 font-medium transition disabled:opacity-50"
-                        title="一键获取并压缩保存网站 Logo（默认关闭显示以省流）"
-                      >
-                        {fetchingLogoId === site.id ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <ImageIcon className="w-3 h-3" />
+                      <>
+                        <button
+                          type="button"
+                          disabled={fetchingLogoId === site.id}
+                          onClick={() => void handleFetchSiteLogo(site)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-50 text-slate-600 dark:text-slate-300 hover:text-sky-600 font-medium transition disabled:opacity-50"
+                          title="一键获取并压缩保存网站 Logo（默认关闭显示以省流）"
+                        >
+                          {fetchingLogoId === site.id ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <ImageIcon className="w-3 h-3" />
+                          )}
+                          <span>{site.logoUrl ? '更新 Logo' : '获取 Logo'}</span>
+                        </button>
+                        {site.logoUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearSingleLogo(site)}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/30 text-rose-500 hover:bg-rose-100 text-[10px] font-medium transition"
+                            title="去除该书签的 Logo"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>去 Logo</span>
+                          </button>
                         )}
-                        <span>{site.logoUrl ? '更新 Logo' : '获取 Logo'}</span>
-                      </button>
+                      </>
                     )}
                     <a
                       href={site.url}
@@ -759,8 +893,8 @@ export const SitesSection: React.FC = () => {
                   : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800'
               }`}
             >
-              <div className="relative aspect-[4/3] bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                <SafeImage src={site.poster} alt={site.title} className="w-full h-full object-cover" />
+              <div className={`relative aspect-[4/3] overflow-hidden ${isShowingLogoPoster(site) ? 'bg-white dark:bg-slate-800' : 'bg-slate-100 dark:bg-slate-800'}`}>
+                <SafeImage src={getPosterImageSrc(site)} alt={site.title} className="w-full h-full object-cover" imageClassName="w-full h-full object-cover" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
                 <label className="absolute top-2 left-2 flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-black/55 text-white">
                   <input
@@ -786,7 +920,6 @@ export const SitesSection: React.FC = () => {
                   </button>
                 )}
                 <div className="absolute bottom-2 left-2 right-2 flex items-center gap-1.5 min-w-0">
-                  {renderSiteLogo(site, 'w-5 h-5')}
                   <h3 className="text-xs font-bold text-white truncate">{site.title}</h3>
                 </div>
               </div>
@@ -870,11 +1003,12 @@ export const SitesSection: React.FC = () => {
                   aria-label={`选择${site.title}书签`}
                   className="h-4 w-4 accent-sky-500 shrink-0"
                 />
-                {showLogosLocal && site.logoUrl ? (
-                  renderSiteLogo(site, 'w-9 h-9')
-                ) : (
-                  <SafeImage src={site.poster} alt={site.title} className="w-11 h-9 rounded-lg shrink-0" imageClassName="object-cover" />
-                )}
+                <SafeImage
+                  src={getPosterImageSrc(site)}
+                  alt={site.title}
+                  className={`w-12 h-9 rounded-lg shrink-0 ${isShowingLogoPoster(site) ? 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700' : ''}`}
+                  imageClassName="w-full h-full object-cover"
+                />
                 <div className="min-w-0 flex-1">
                   <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">{site.title}</h3>
                   <a
@@ -945,10 +1079,14 @@ export const SitesSection: React.FC = () => {
                 selectedSites.includes(site.id) ? 'ring-2 ring-sky-500' : ''
               }`}
             >
-              <SafeImage src={site.poster} alt={site.title} className="h-20 w-full shrink-0 rounded-xl sm:w-32" imageClassName="object-cover" />
+              <SafeImage
+                src={getPosterImageSrc(site)}
+                alt={site.title}
+                className={`h-20 w-full shrink-0 rounded-xl sm:w-32 ${isShowingLogoPoster(site) ? 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700' : ''}`}
+                imageClassName="w-full h-full object-cover"
+              />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2 min-w-0">
-                  {renderSiteLogo(site, 'w-6 h-6')}
                   <h3 className="truncate text-sm font-bold text-slate-800 dark:text-slate-100">{site.title}</h3>
                 </div>
                 <a href={site.url} target="_blank" rel="noopener noreferrer" className="block break-all font-mono text-xs text-sky-600 hover:underline dark:text-sky-400">

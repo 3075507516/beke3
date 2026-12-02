@@ -297,6 +297,9 @@ export interface SystemSettings {
   mobileTheme?: MobileThemeMode;
   timezone?: string; // Timezone setting, e.g. 'Asia/Shanghai', 'UTC', 'America/New_York'
   fontFamily?: 'default' | 'kaiti' | 'youyuan' | 'qinzhuanshu' | 'custom';
+  fontScale?: 'sm' | 'md' | 'lg' | 'xl';
+  nightMode?: boolean;
+  buttonStyle?: 'rounded' | 'pill' | 'glass' | 'neobrutal' | 'retro3d' | 'minimal';
   customFontName?: string;
   customFontUrl?: string;
   uploadedThemeName?: string;
