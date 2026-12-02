@@ -8,6 +8,7 @@ import { BookshelfSection } from './components/books/BookshelfSection';
 import { GallerySection } from './components/gallery/GallerySection';
 import { MediaSection } from './components/media/MediaSection';
 import { SitesSection } from './components/sites/SitesSection';
+import { OtherFilesSection } from './components/files/OtherFilesSection';
 import { MailSection } from './components/mail/MailSection';
 import { ShopSection } from './components/shop/ShopSection';
 import { WebDavBackupSection } from './components/backup/WebDavBackupSection';
@@ -32,6 +33,7 @@ import {
   Sparkles,
   LogOut,
   Check,
+  Layers,
 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
@@ -56,6 +58,8 @@ const MainLayout: React.FC = () => {
   const isAdmin = currentUser?.role === 'admin';
   const isGuestRestricted = !currentUser && systemSettings.hideNonBlogForGuests;
   const canAccessSites = isAdmin || (Boolean(systemSettings.allowPublicSitesAccess) && !isGuestRestricted);
+  const canAccessOtherFiles = isAdmin || (Boolean(systemSettings.allowPublicOtherFilesAccess) && !isGuestRestricted);
+  const showBottomDock = Boolean(systemSettings.bottomButtonsEnabled);
   const isMobileUI = deviceMode === 'mobile' || isMobileViewport;
   const activeMobileSkin = getMobileSkinMeta(systemSettings.mobileTheme);
 
@@ -72,17 +76,17 @@ const MainLayout: React.FC = () => {
 
   // Keep admin controls protected; signed-in users may open Settings for preferences & owner chat.
   useEffect(() => {
-    if ((!isAdmin && ['mail', 'backup'].includes(currentTab)) || (currentTab === 'sites' && !canAccessSites) || (currentTab === 'settings' && !currentUser)) {
+    if ((!isAdmin && ['mail', 'backup'].includes(currentTab)) || (currentTab === 'sites' && !canAccessSites) || (currentTab === 'otherFiles' && !canAccessOtherFiles) || (currentTab === 'settings' && !currentUser)) {
       setCurrentTab('blog');
     }
-  }, [isAdmin, canAccessSites, currentUser, currentTab]);
+  }, [isAdmin, canAccessSites, canAccessOtherFiles, currentUser, currentTab]);
 
   // Privacy protection: if guest and restricted, redirect to blog
   useEffect(() => {
     if (
       !currentUser &&
       systemSettings.hideNonBlogForGuests &&
-      ['books', 'gallery', 'media', 'backup', 'sites'].includes(currentTab)
+      ['books', 'gallery', 'media', 'backup', 'sites', 'otherFiles'].includes(currentTab)
     ) {
       setCurrentTab('blog');
     }
@@ -90,10 +94,12 @@ const MainLayout: React.FC = () => {
 
   const getContainerClasses = () => {
     if (deviceMode === 'mobile') {
-      return 'w-full max-w-full sm:max-w-[430px] mx-auto sm:my-6 px-3.5 sm:px-4 py-4 pb-20 sm:shadow-2xl sm:rounded-[38px] sm:border-[8px] sm:border-slate-800 bg-transparent min-h-[780px] transition-all duration-200 flex flex-col min-w-0 mobile-ui-wrap';
+      return `w-full max-w-full sm:max-w-[430px] mx-auto sm:my-6 px-3.5 sm:px-4 py-4 ${
+        showBottomDock ? 'pb-20' : 'pb-6'
+      } sm:shadow-2xl sm:rounded-[38px] sm:border-[8px] sm:border-slate-800 bg-transparent min-h-[780px] transition-all duration-200 flex flex-col min-w-0 mobile-ui-wrap`;
     }
     return `max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 w-full min-w-0 mobile-ui-wrap ${
-      isMobileViewport ? 'pb-20' : ''
+      isMobileViewport && showBottomDock ? 'pb-20' : ''
     }`;
   };
 
@@ -143,6 +149,7 @@ const MainLayout: React.FC = () => {
           {currentTab === 'blog' && <BlogSection />}
           {currentTab === 'bookmarks' && <BookmarksSection />}
           {currentTab === 'sites' && canAccessSites && <SitesSection />}
+          {currentTab === 'otherFiles' && canAccessOtherFiles && <OtherFilesSection />}
           {currentTab === 'books' && <BookshelfSection />}
           {currentTab === 'gallery' && <GallerySection />}
           {currentTab === 'media' && <MediaSection />}
@@ -179,6 +186,21 @@ const MainLayout: React.FC = () => {
                         <Monitor className="w-4 h-4 text-indigo-500" />
                       )}
                       <span>{deviceMode === 'mobile' ? '手机端视图' : '电脑/响应式视图'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => updateSystemSettings({ bottomButtonsEnabled: !systemSettings.bottomButtonsEnabled })}
+                      aria-pressed={showBottomDock}
+                      className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition min-h-[40px] ${
+                        showBottomDock
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                      title="开关手机端底部快捷导航按键（默认关闭）"
+                    >
+                      <Layers className="w-4 h-4 shrink-0" />
+                      <span>底部按键：{showBottomDock ? '已开启' : '已关闭'}</span>
                     </button>
 
                     <button
@@ -240,7 +262,7 @@ const MainLayout: React.FC = () => {
           )}
           {currentTab === 'guide' && <GuideSection />}
 
-          {deviceMode === 'mobile' && (
+          {deviceMode === 'mobile' && showBottomDock && (
             <nav
               aria-label="手机端快速导航"
               className="mobile-dock sticky bottom-0 mt-auto -mx-3.5 sm:-mx-4 px-2 py-1.5 border-t border-slate-200/80 dark:border-slate-800 bg-white/92 dark:bg-slate-900/92 grid grid-cols-5 items-center z-30 safe-bottom"
@@ -269,15 +291,21 @@ const MainLayout: React.FC = () => {
 
         {/* Global Footer */}
         <footer className={`relative z-10 border-t py-5 text-center text-xs border-slate-200/60 dark:border-slate-800/80 bg-white/70 dark:bg-slate-900/70 backdrop-blur-md text-slate-500 dark:text-slate-400 ${
-          isMobileViewport ? 'pb-20' : ''
+          isMobileViewport && showBottomDock ? 'pb-20' : ''
         }`}>
           <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 text-left sm:text-left min-w-0">
               <span>&copy; {new Date().getFullYear()} <b>{systemSettings.siteName}</b> (fox3). All rights reserved.</span>
               <span className="text-[11px] text-amber-600/90 dark:text-amber-400/90 break-words">
-                {systemSettings.allowPublicSitesAccess
-                  ? '系统权限说明：备份区、邮箱中枢、系统设置仅管理员可见；网站图床中心已开启公开浏览'
-                  : '系统权限说明：备份区、邮箱中枢、系统设置、网站图床专区仅管理员可见'}
+                {(() => {
+                  const publicSections: string[] = [];
+                  if (systemSettings.allowPublicSitesAccess) publicSections.push('网站图床中心');
+                  if (systemSettings.allowPublicOtherFilesAccess) publicSections.push('其它文件专区');
+                  const privateSections = ['备份区', '邮箱中枢', '系统设置'];
+                  if (!systemSettings.allowPublicSitesAccess) privateSections.push('网站图床专区');
+                  if (!systemSettings.allowPublicOtherFilesAccess) privateSections.push('其它文件专区');
+                  return `系统权限说明：${privateSections.join('、')}仅管理员可见${publicSections.length ? `；${publicSections.join('、')}已开启公开浏览` : ''}`;
+                })()}
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 text-[11px] shrink-0">
@@ -299,7 +327,7 @@ const MainLayout: React.FC = () => {
       </div>
 
       {/* Fixed Bottom Mobile Dock on real phone viewports (<768px) */}
-      {isMobileViewport && deviceMode !== 'mobile' && (
+      {isMobileViewport && deviceMode !== 'mobile' && showBottomDock && (
         <nav
           aria-label="手机底部导航"
           className="mobile-dock fixed bottom-0 left-0 right-0 z-40 h-14 px-2 border-t border-slate-200/80 dark:border-slate-800 bg-white/92 dark:bg-slate-900/92 grid grid-cols-5 items-center safe-bottom"

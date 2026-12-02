@@ -15,6 +15,7 @@ import {
   WebDavBackupItem,
   User,
   WebSiteItem,
+  OtherFileItem,
 } from '../types';
 
 export const STORAGE_KEYS = {
@@ -24,6 +25,7 @@ export const STORAGE_KEYS = {
   BOOKS: 'fox3_books',
   PHOTOS: 'fox3_photos',
   MEDIA: 'fox3_media',
+  OTHER_FILES: 'fox3_other_files',
   MAILS: 'fox3_mails',
   PRODUCTS: 'fox3_products',
   ORDERS: 'fox3_orders',
@@ -136,6 +138,9 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   allowRegistration: true,
   allowUserMediaManagement: false,
   allowPublicSitesAccess: false,
+  allowPublicOtherFilesAccess: false,
+  showSiteLogos: false,
+  galleryClearPreview: false,
   totalCapacityBytes: 10 * 1024 * 1024 * 1024, // 10 GB
   usedCapacityBytes: 0, // Default starts at zero as requested
   storageConfig: {
@@ -560,3 +565,5 @@ export const DEFAULT_WEBSITES: WebSiteItem[] = [
     updatedAt: Date.now() - 86400000 * 7,
   }
 ];
+
+export const DEFAULT_OTHER_FILES: OtherFileItem[] = [];

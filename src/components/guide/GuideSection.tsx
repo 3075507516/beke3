@@ -50,11 +50,157 @@ export const GuideSection: React.FC = () => {
           ['商品商城、订单与订单回收站', '管理员可维护商品目录，访客可按站点配置浏览并下单；支付及订单状态更新需要部署对应服务端 API 和支付网关凭据。订单可先移入回收站；在回收站可逐笔恢复或永久删除，也可勾选多笔批量删除。永久删除不可恢复，支付审计记录仍保留。'],
           ['邮件中枢与同步记事本', '邮件中枢提供发信配置、收信/邮件查看等能力，验证码及业务邮件需要服务端环境变量与邮件供应商配置。同步记事本仅管理员会话可读写，保存到 D1；支持多条文字及图片 URL，图片上传依赖对象存储。'],
           ['站长对话板、网站与图床', '登录用户可在设置区与站长进行持久对话，消息保存在服务端数据库；支持文字、图片和常见文件附件（单个附件最多 20 MiB，每条消息最多 5 个，合计最多 25 MiB）。图片/文件先上传到已配置的持久对象存储，再以链接发送；若上传只能保存到本机缓存，不能作为跨设备附件发送。网站/图床区用于管理和浏览网址、书签；图床上传和跨设备文件读取依赖后端与对象存储。'],
-          ['备份、支付、部署与存储', 'WebDAV 备份是独立链路，适合小型结构化内容，不应作为大型媒体可靠灾备。Cloudflare Pages 全栈需 Functions、D1（DB）及按需 R2/KV；支付必须另配网关 Secrets。Docker/Node 可提供全栈服务；ESA、Vercel、OSS 等纯静态部署不会自动提供项目 API。'],
+          ['其它文件与网站书签高级功能', '网站与图床中心右侧新增「其它文件区」，支持上传/下载 APK、压缩包等任意文件（支持 4 种视图、搜索、批量打包下载与删除存储桶原文件，并带管理员「非管理员可见」开关）。网站书签支持搜索、倒序/顺序排序、批量删除、中图/小图手机视图、一键获取站点 Logo（默认关闭显示以省流；带 logo 书签上传和下载更费流量）。'],
+          ['Docker 工作流、Cloady.io 拉取与独角鲸部署', '仓库已内置 .github/workflows/docker-publish.yml：在 GitHub 仓库 Actions 一键触发运行工作流即可自动构建并推送全小写镜像（ghcr.io/<用户名>/<仓库名>:latest）。Cloady.io / 独角鲸拉取失败时，务必到 GitHub Packages 将镜像可见性改为 Public、确保仓库权限开启 Read and write、端口填 80、挂载卷填 /app/.data。'],
+          ['备份、支付、VPS 独立服务器与部署', 'WebDAV 备份适合小型结构化内容。Cloudflare Pages 全栈需 Functions、D1（DB）及按需 R2/KV；独立 VPS 服务器或独角鲸等容器平台可直接运行内置 Docker 镜像（端口 80，持久目录 /app/.data），内置 SQLite+R2 兼容层零外部绑定即可全栈运行。'],
         ].map(([title, body]) => <details key={title} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <summary className="cursor-pointer list-none px-4 py-3 font-semibold text-slate-900 marker:hidden dark:text-slate-100">{title}<span className="float-right text-sky-600" aria-hidden="true">＋</span></summary>
           <p className="break-words px-4 pb-4 text-xs leading-6 text-slate-600 dark:text-slate-300">{body}</p>
         </details>)}
+      </section>
+
+      {/* Dedicated Prominent Cards: Docker Workflow + Cloady.io Fix + VPS & 独角鲸 Platform Deployment */}
+      <section className="rounded-3xl border border-emerald-200/80 bg-white p-5 sm:p-6 shadow-sm dark:border-emerald-900/50 dark:bg-slate-900 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <h3 className="text-base font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+            <Server className="w-5 h-5 text-emerald-500 shrink-0" />
+            <span>Docker 工作流运行、Cloady.io 拉取排错、VPS 与「独角鲸」等小型容器平台详细部署指南</span>
+          </h3>
+          <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+            全栈容器化 · 一键粘贴镜像部署
+          </span>
+        </div>
+
+        {/* 1. Docker Workflow & Supported Platforms */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-2.5">
+            <h4 className="font-bold text-slate-900 dark:text-slate-100">
+              一、GitHub Actions Docker 工作流运行方法（支持一键粘贴镜像名）
+            </h4>
+            <ol className="list-decimal list-inside space-y-1.5">
+              <li>将最新代码保存到你的 GitHub 仓库（已内置 <code>.github/workflows/docker-publish.yml</code>，且已关闭不兼容小型容器平台的 provenance/sbom 索引）。</li>
+              <li><b>检查工作流写权限（防失败关键）：</b>打开 GitHub 仓库 → <b>Settings</b> → <b>Actions</b> → <b>General</b> → 拉到底部 <b>Workflow permissions</b>，勾选 <b>Read and write permissions</b> 并保存（否则推送 GHCR 会报 <code>403 Forbidden</code>）。</li>
+              <li><b>触发构建：</b>每次向 <code>main</code>/<code>master</code> 推送会自动构建；也可点击仓库顶部 <b>Actions</b> → 选择左侧 <b>Docker Build &amp; Publish</b> → 点击右侧 <b>Run workflow</b>（默认 <code>latest</code> 与 <code>linux/amd64</code>，约 1 分钟完成）。</li>
+              <li><b>获取可一键粘贴的镜像名称：</b>工作流跑通后点开该次运行记录，页面底部的 Summary 会直接生成<b>全小写</b>镜像地址，例如：<br /><code className="text-rose-500 font-mono font-bold break-all">ghcr.io/你的小写用户名/fox3:latest</code></li>
+              <li><b>支持自动推送的仓库与部署平台：</b>
+                <ul className="list-disc list-inside pl-4 mt-1 text-slate-500 dark:text-slate-400">
+                  <li><b>镜像仓库：</b>GitHub Container Registry (<code>ghcr.io</code>，免额外密钥零配置直推)；若在仓库 Secrets 配置 <code>DOCKERHUB_USERNAME</code> 与 <code>DOCKERHUB_TOKEN</code>，工作流还会同步推送到 <b>Docker Hub</b>。</li>
+                  <li><b>支持的容器平台：</b>Cloady.io、独角鲸平台、ClawCloud Run、Zeabur、Sealos、Render/Railway、1Panel、Portainer 及任意独立 VPS Docker。</li>
+                </ul>
+              </li>
+            </ol>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/50 space-y-2.5">
+            <h4 className="font-bold text-amber-900 dark:text-amber-200">
+              二、为什么 Cloady.io 等平台拉取 Docker 失败？（逐项根治）
+            </h4>
+            <ol className="list-decimal list-inside space-y-1.5">
+              <li><b>GHCR 镜像默认私有（最常见错误 <code>pull access denied / unauthorized</code>）：</b><br />GitHub 第一次推送 <code>ghcr.io</code> 后镜像包默认是 <b>Private</b>。请打开 GitHub 个人主页（右上角头像 → Your profile）→ 点顶部 <b>Packages</b> → 点你的 <code>fox3</code> 包 → 右侧 <b>Package settings</b> → 拉到底部 Danger Zone 点 <b>Change visibility</b> → 改成 <b>Public</b>。</li>
+              <li><b>用户名含大写字母报错：</b>Docker 规范严禁仓库名出现大写字母，请务必复制工作流输出的<b>全小写</b>镜像名（工作流已自动转换）。</li>
+              <li><b>OCI provenance / 多架构格式不兼容：</b>旧版容器平台拉取 Buildx 默认生成的 attestation 索引易报错。本工作流已显式设置 <code>provenance: false</code> 与 <code>sbom: false</code>，并默认输出最通用的 <code>linux/amd64</code>。</li>
+              <li><b>健康检查或权限拒绝：</b>新版 <code>Dockerfile</code> 已将持久化目录 <code>/app/.data</code> 开放读写权限并内置 <code>/api/health</code> 探测，完美兼容非 root 容器调度与自动端口探测。</li>
+              <li><b>国内机器拉取 <code>ghcr.io</code> 超时：</b>可在 GitHub Secrets 填入 <code>DOCKERHUB_USERNAME</code> 和 <code>DOCKERHUB_TOKEN</code> 后重跑一次工作流，即可直接粘贴 Docker Hub 镜像名或配置镜像加速地址拉取。</li>
+            </ol>
+          </div>
+        </div>
+
+        {/* 2. Standalone 独角鲸 & Small Container Platform Tutorial */}
+        <div className="p-4 sm:p-5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200/80 dark:border-sky-900/50 space-y-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+          <h4 className="text-sm font-bold text-sky-900 dark:text-sky-200 flex items-center gap-2">
+            <span>三、【独角鲸平台】及类似小型容器平台（Cloady.io / ClawCloud / Zeabur / Sealos）详细部署流程</span>
+          </h4>
+          <p className="text-slate-600 dark:text-slate-400">
+            此类平台操作逻辑一致，只需要粘贴镜像地址并配置端口、环境变量与持久化目录即可全栈上线，无需另外安装 MySQL 或 Redis：
+          </p>
+          <ol className="list-decimal list-inside space-y-2">
+            <li><b>前置确认：</b>确保 GitHub Actions 的 <code>Docker Build &amp; Publish</code> 已运行成功（绿勾），且 GitHub Packages 里的镜像已设为 <b>Public（公开）</b>（或使用已配置好 Secret 推送的 Docker Hub 公共镜像）。</li>
+            <li><b>进入控制台新建容器应用：</b>登录 <b>独角鲸平台</b>（或 Cloady.io / ClawCloud / Sealos）→ 选择 <b>创建应用 / 部署镜像 / Docker 镜像部署</b>。</li>
+            <li><b>一键粘贴镜像名称：</b>在「镜像地址 / Image」栏粘贴全小写镜像名（二选一）：
+              <div className="mt-1 p-2.5 rounded-xl bg-slate-950 text-emerald-200 font-mono text-[11px] space-y-0.5 break-all">
+                <div># 方式 1（GitHub GHCR，无需账号直接运行工作流即得）：</div>
+                <div>ghcr.io/你的小写github用户名/fox3:latest</div>
+                <div># 方式 2（可选，配置 DOCKERHUB Secrets 后同步推送）：</div>
+                <div>你的dockerhub小写用户名/fox3:latest</div>
+              </div>
+            </li>
+            <li><b>容器端口与健康检查配置：</b>
+              <ul className="list-disc list-inside pl-4 mt-1 text-slate-600 dark:text-slate-400">
+                <li><b>容器监听端口 (Container Port)：</b>填写 <code>80</code>（若平台强制要求自定义端口如 <code>3000</code>/<code>8080</code>，在环境变量增加对应 <code>PORT=3000</code> 即可自适应）。</li>
+                <li><b>公网访问 / HTTP 域名路由：</b>开启公网暴露并映射到容器端口 <code>80</code>；如果平台提供健康检查 Path，填写 <code>/api/health</code>。</li>
+              </ul>
+            </li>
+            <li><b>配置持久化存储卷（重要，防重启丢数据）：</b>在「存储挂载 / Volume / 持久化磁盘」中新增一条挂载：
+              <ul className="list-disc list-inside pl-4 mt-1 text-slate-600 dark:text-slate-400">
+                <li><b>容器内部挂载路径 (Mount Path)：</b><code>/app/.data</code>（所有用户、文章、订单、相册/其它文件原件全部自动保存在此目录）。</li>
+                <li><b>建议容量：</b>1 GB ~ 10 GB 起步（按你上传的视频/相册/APK 体积酌情调整）。</li>
+              </ul>
+            </li>
+            <li><b>填写必填环境变量（Environment Variables）：</b>
+              <div className="mt-1 p-2.5 rounded-xl bg-slate-950 text-sky-200 font-mono text-[11px] space-y-0.5 break-all">
+                <div>NODE_ENV=production</div>
+                <div>PORT=80</div>
+                <div>ADMIN_USERNAME=fox</div>
+                <div>ADMIN_PASSWORD=你自己设置的至少6位管理员密码</div>
+                <div>ADMIN_SESSION_SECRET=不少于32位随机字母数字字符串</div>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">注：如需启用邮件或支付宝/微信支付，同处继续追加 <code>MAIL_PROVIDER</code>、<code>RESEND_API_KEY</code>、<code>ALIPAY_*</code> 等变量即可。</p>
+            </li>
+            <li><b>启动与绑定域名：</b>点击 <b>部署 / 启动容器</b>，等待状态变为 <code>Running</code> 后打开平台分配的域名即可正常登录 <code>fox</code> 管理员并永久保存数据！</li>
+          </ol>
+        </div>
+
+        {/* 3. Standalone VPS Server Full Flow */}
+        <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+          <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            四、独立 VPS 云服务器（Ubuntu / Debian / CentOS）详细部署操作流程
+          </h4>
+          <ol className="list-decimal list-inside space-y-2">
+            <li><b>SSH 登录你的 VPS 服务器并安装 Docker（已安装可跳过）：</b>
+              <div className="mt-1 p-2.5 rounded-xl bg-slate-950 text-slate-100 font-mono text-[11px] flex items-start justify-between gap-2">
+                <span className="break-all">curl -fsSL https://get.docker.com | sh &amp;&amp; systemctl enable --now docker</span>
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard('curl -fsSL https://get.docker.com | sh && systemctl enable --now docker', 'vps_docker_install')}
+                  className="shrink-0 text-slate-400 hover:text-white"
+                >
+                  {copiedKey === 'vps_docker_install' ? '已复制' : '复制'}
+                </button>
+              </div>
+            </li>
+            <li><b>方式 A — 一键拉取工作流编译好的镜像运行（最省内存，256MB~512MB 小鸡也能稳跑）：</b>
+              <div className="mt-1 p-3 rounded-xl bg-slate-950 text-emerald-200 font-mono text-[11px] space-y-1 break-all">
+                <div>docker pull ghcr.io/你的小写用户名/fox3:latest</div>
+                <div>docker run -d --name fox3 --restart always \</div>
+                <div>  -p 8080:80 \</div>
+                <div>  -v /opt/fox3-data:/app/.data \</div>
+                <div>  -e ADMIN_USERNAME=fox \</div>
+                <div>  -e ADMIN_PASSWORD="你的管理员密码" \</div>
+                <div>  -e ADMIN_SESSION_SECRET="请替换为至少32位高强度随机字符串12345678" \</div>
+                <div>  ghcr.io/你的小写用户名/fox3:latest</div>
+              </div>
+            </li>
+            <li><b>方式 B — 直接在 VPS 源码构建运行：</b>
+              <div className="mt-1 p-2.5 rounded-xl bg-slate-950 text-slate-200 font-mono text-[11px] space-y-0.5 break-all">
+                <div>git clone https://github.com/你的用户名/fox3.git &amp;&amp; cd fox3</div>
+                <div>export ADMIN_PASSWORD="你的密码" ADMIN_SESSION_SECRET="至少32位随机密钥..."</div>
+                <div>docker compose up -d --build</div>
+              </div>
+            </li>
+            <li><b>绑定域名与自动 HTTPS（推荐 Caddy，两行搞定反代与证书）：</b>
+              <div className="mt-1 p-2.5 rounded-xl bg-slate-950 text-sky-200 font-mono text-[11px] space-y-0.5 break-all">
+                <div># 在 /etc/caddy/Caddyfile 中写入：</div>
+                <div>你的域名.com &#123;</div>
+                <div>    reverse_proxy 127.0.0.1:8080</div>
+                <div>&#125;</div>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">若服务器开启了防火墙（UFW/宝塔/云安全组），记得放行 TCP <code>80</code>、<code>443</code>（若直接 IP 访问则放行 <code>8080</code>）。</p>
+            </li>
+            <li><b>日后一键升级版本：</b>
+              <code className="font-mono text-rose-500">docker pull ghcr.io/你的小写用户名/fox3:latest &amp;&amp; docker rm -f fox3 &amp;&amp; 重新执行上面 docker run 命令</code>（<code>/opt/fox3-data</code> 数据卷会完整保留，零丢失）。
+            </li>
+          </ol>
+        </div>
       </section>
       <details className="min-w-0 rounded-2xl border border-slate-200 dark:border-slate-800">
         <summary className="cursor-pointer px-4 py-3 font-semibold">旧版部署、存储额度与服务端配置详解（展开查看）</summary>
@@ -176,7 +322,7 @@ export const GuideSection: React.FC = () => {
           }`}
         >
           <Server className="w-4 h-4" />
-          <span>{tx('Vercel / Docker / VPS / 1Panel 极速部署')}</span>
+          <span>{tx('Docker 工作流 / VPS / 独角鲸 / Cloady / 1Panel')}</span>
         </button>
       </div>
 
@@ -491,48 +637,47 @@ export const GuideSection: React.FC = () => {
         </div>
       )}
 
-      {/* TAB CONTENT: Vercel, Docker, VPS, 1Panel */}
+      {/* TAB CONTENT: Vercel, Docker, VPS, 独角鲸, 1Panel */}
       {(activePlatform as string) === 'others' && (
         <div className="min-w-0 overflow-hidden bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-4 sm:p-6 md:p-8 space-y-6">
           <div className="space-y-2">
             <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Server className="w-5 h-5 text-emerald-500" />
-              <span>Vercel / Docker / VPS 独立服务器 / 1Panel 面板一键部署指南</span>
+              <span>Docker 工作流 / Cloady.io / 独角鲸平台 / 独立 VPS / 1Panel / Vercel 部署</span>
             </h3>
             <p className="text-xs text-slate-500">
-              项目自带 <code>vercel.json</code>、<code>Dockerfile</code>、<code>docker-compose.yml</code> 与 <code>nginx.conf</code>，全平台无缝兼容。
+              仓库自带 <code>.github/workflows/docker-publish.yml</code>、<code>Dockerfile</code>、<code>docker-compose.yml</code>、<code>vercel.json</code> 与 <code>nginx.conf</code>；推荐优先使用上方绿色专项卡片中的「工作流 + 独角鲸/Cloady + VPS」完整操作流。
             </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-3">
             <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-              1. Vercel 一键拉取部署
+              1. GitHub Actions 运行与镜像地址格式（一键粘贴）
             </h4>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              在 Vercel 导入 Git 仓库，Framework Preset 选择 <b>Vite</b>，根目录留空，构建命令 <code>npm run build</code>，输出目录 <code>dist</code>，仓库内已包含 <code>vercel.json</code> 自动处理单页 SPA 路由。
+              在 GitHub 仓库 Settings → Actions → General 开启 <b>Read and write permissions</b> 后，在 Actions 页点击 <b>Run workflow</b> 即可生成 <code>ghcr.io/&lt;小写用户名&gt;/fox3:latest</code>；务必在 GitHub Packages 将该镜像改为 <b>Public</b>，即可直接被 Cloady.io、独角鲸、ClawCloud、Zeabur、Sealos、1Panel 与任何 VPS 拉取。
             </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-3">
             <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-              2. Docker & docker-compose 一键启动
+              2. VPS & docker-compose 一键构建运行
             </h4>
             <div className="p-3 bg-slate-950 text-slate-200 rounded-xl text-xs font-mono space-y-1">
-              <p># 克隆仓库并启动容器</p>
-              <p>git clone &lt;repo-url&gt; && cd fox3</p>
-              <p>docker-compose up -d --build</p>
-              <p># 访问 http://&lt;你的IP&gt;:8080 即可直接使用！</p>
+              <p># 克隆仓库并启动全栈容器（内置持久化 /app/.data）</p>
+              <p>git clone &lt;repo-url&gt; &amp;&amp; cd fox3</p>
+              <p>ADMIN_PASSWORD="你的密码" ADMIN_SESSION_SECRET="至少32位随机字符..." docker compose up -d --build</p>
+              <p># 访问 http://&lt;你的VPS_IP&gt;:8080 即可使用</p>
             </div>
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-3">
             <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-              3. 1Panel 面板极速部署说明
+              3. 1Panel 面板 & Vercel 说明
             </h4>
             <ol className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-decimal list-inside leading-relaxed pl-1">
-              <li>在 1Panel 面板中选择 <b>网站</b> -&gt; <b>创建网站</b> -&gt; <b>静态网站</b> 或 <b>反向代理</b>。</li>
-              <li>将项目打包出的 <code>dist/</code> 静态文件上传至站点根目录，或使用 1Panel 的 <b>容器编排</b> 粘贴仓库自带的 <code>docker-compose.yml</code>。</li>
-              <li>在站点配置中开启 HTTPS，一键完成部署。</li>
+              <li><b>1Panel 容器编排：</b>进入 <b>容器 → 编排 → 创建编排</b>，粘贴 <code>docker-compose.yml</code> 或填镜像 <code>ghcr.io/&lt;小写用户名&gt;/fox3:latest</code>（端口 <code>80</code>、挂载 <code>/app/.data</code>），再在网站区配置反向代理开启 HTTPS。</li>
+              <li><b>Vercel（仅静态前端）：</b>在 Vercel 导入仓库，Preset 选 <b>Vite</b>、输出 <code>dist</code>；注意纯静态托管不包含后端数据库 API。</li>
             </ol>
           </div>
         </div>

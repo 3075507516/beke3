@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Photo, ViewMode, PhotoFolder } from '../../types';
 import { SafeImage } from '../common/SafeImage';
@@ -43,6 +43,7 @@ export const GallerySection: React.FC = () => {
     updateTransferPercent,
     finishTransfer,
     systemSettings,
+    updateSystemSettings,
     deviceMode,
     t,
     locale,
@@ -53,6 +54,7 @@ export const GallerySection: React.FC = () => {
   const [previewDimensions, setPreviewDimensions] = useState<{ id: string; width: number; height: number } | null>(null);
   const [viewingOriginal, setViewingOriginal] = useState(false);
   const [loadingOriginal, setLoadingOriginal] = useState(false);
+  const [clearPreviewLocal, setClearPreviewLocal] = useState<boolean>(() => Boolean(systemSettings.galleryClearPreview));
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activeFolderId, setActiveFolderId] = useState<string>('all');
   const [newFolderName, setNewFolderName] = useState<string>('');
@@ -64,6 +66,18 @@ export const GallerySection: React.FC = () => {
   const canManagePhoto = (photo: Photo) => currentUser?.role === 'admin' || (Boolean(systemSettings.allowUserMediaManagement) && Boolean(currentUser) && ((Boolean(photo.ownerId) && photo.ownerId === currentUser?.id) || (!photo.ownerId && Boolean(photo.ownerUsername) && photo.ownerUsername === currentUser?.username)));
   const canUploadPhotos = currentUser?.role === 'admin' || (Boolean(currentUser) && Boolean(systemSettings.allowUserMediaManagement));
 
+  useEffect(() => {
+    setClearPreviewLocal(Boolean(systemSettings.galleryClearPreview));
+  }, [systemSettings.galleryClearPreview]);
+
+  const toggleClearPreview = () => {
+    const next = !clearPreviewLocal;
+    setClearPreviewLocal(next);
+    if (currentUser?.role === 'admin') {
+      updateSystemSettings({ galleryClearPreview: next });
+    }
+  };
+
   const getDataSaverSrc = (photo: Photo): string => {
     if (photo.thumbnail && photo.thumbnail !== photo.url) return photo.thumbnail;
     if (/images\.unsplash\.com/i.test(photo.url)) {
@@ -71,6 +85,20 @@ export const GallerySection: React.FC = () => {
         const parsed = new URL(photo.url);
         parsed.searchParams.set('w', '480');
         parsed.searchParams.set('q', '55');
+        parsed.searchParams.set('auto', 'format');
+        return parsed.toString();
+      } catch {}
+    }
+    return photo.url;
+  };
+
+  const getClearPreviewSrc = (photo: Photo): string => {
+    if (photo.clearThumbnail && photo.clearThumbnail !== photo.url) return photo.clearThumbnail;
+    if (/images\.unsplash\.com/i.test(photo.url)) {
+      try {
+        const parsed = new URL(photo.url);
+        parsed.searchParams.set('w', '1280');
+        parsed.searchParams.set('q', '78');
         parsed.searchParams.set('auto', 'format');
         return parsed.toString();
       } catch {}
@@ -145,19 +173,21 @@ export const GallerySection: React.FC = () => {
       const file = files[i];
       const uploaded = await uploadFile(file);
       let thumbnail: string | undefined;
+      let clearThumbnail: string | undefined;
       let width: number | undefined;
       let height: number | undefined;
       try {
         const bitmap = await createImageBitmap(file);
         width = bitmap.width;
         height = bitmap.height;
-        const ratio = Math.min(1, 360 / Math.max(bitmap.width, bitmap.height));
+        const maxSide = Math.max(bitmap.width, bitmap.height);
+        const ratio = Math.min(1, 360 / maxSide);
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
         canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
         const context = canvas.getContext('2d');
         context?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        bitmap.close();
+
         const thumbBlob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.55))
           || await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.58));
         if (thumbBlob && thumbBlob.size < file.size) {
@@ -166,6 +196,24 @@ export const GallerySection: React.FC = () => {
           const uploadedThumbnail = await uploadFile(thumbnailFile);
           thumbnail = uploadedThumbnail.url;
         }
+
+        if (maxSide > 540) {
+          const clearRatio = Math.min(1, 1280 / maxSide);
+          const clearCanvas = document.createElement('canvas');
+          clearCanvas.width = Math.max(1, Math.round(bitmap.width * clearRatio));
+          clearCanvas.height = Math.max(1, Math.round(bitmap.height * clearRatio));
+          const clearContext = clearCanvas.getContext('2d');
+          clearContext?.drawImage(bitmap, 0, 0, clearCanvas.width, clearCanvas.height);
+          const clearBlob = await new Promise<Blob | null>(resolve => clearCanvas.toBlob(resolve, 'image/webp', 0.78))
+            || await new Promise<Blob | null>(resolve => clearCanvas.toBlob(resolve, 'image/jpeg', 0.80));
+          if (clearBlob && clearBlob.size > 0 && clearBlob.size < file.size * 0.78) {
+            const ext = clearBlob.type.includes('webp') ? 'webp' : 'jpg';
+            const clearFile = new File([clearBlob], `${file.name.replace(/\.[^/.]+$/, '')}-clear.${ext}`, { type: clearBlob.type || 'image/webp' });
+            const uploadedClear = await uploadFile(clearFile);
+            clearThumbnail = uploadedClear.url;
+          }
+        }
+        bitmap.close();
       } catch (error) {
         console.warn('Photo thumbnail/dimension processing unavailable; retaining original only:', error);
       }
@@ -175,6 +223,7 @@ export const GallerySection: React.FC = () => {
         originalFilename: file.name,
         url: uploaded.url,
         thumbnail,
+        clearThumbnail,
         width,
         height,
         fileSize: file.size,
@@ -215,7 +264,7 @@ export const GallerySection: React.FC = () => {
         : [];
       setPhotos(prev => prev.filter(p => p.id !== id));
       if (selectedPhoto?.id === id) setSelectedPhoto(null);
-      void deleteUploadedFiles([target.url, target.thumbnail], {
+      void deleteUploadedFiles([target.url, target.thumbnail, target.clearThumbnail], {
         exclude: { photoIds: [id] },
         freedBytes: Number(target.fileSize) || undefined,
         removedUserItemIds,
@@ -229,7 +278,7 @@ export const GallerySection: React.FC = () => {
     if (targets.length === 0) return;
     if (window.confirm(`确认删除选中的 ${targets.length} 张照片吗？`)) {
       const deletedIds = targets.map(p => p.id);
-      const urls = targets.flatMap(p => [p.url, p.thumbnail]);
+      const urls = targets.flatMap(p => [p.url, p.thumbnail, p.clearThumbnail]);
       const freedBytes = targets.reduce((sum, p) => sum + (Number(p.fileSize) || 0), 0);
       const removedUserItemIds = currentUser?.role === 'admin'
         ? targets.filter(p => p.ownerId && p.ownerId !== currentUser.id).map(p => p.id)
@@ -393,6 +442,21 @@ export const GallerySection: React.FC = () => {
               />
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={toggleClearPreview}
+            aria-pressed={clearPreviewLocal}
+            title="开启后，点开图片预览将以比原图更省流、但比缩略图更清晰的清晰图显示（默认关闭）"
+            className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border transition ${
+              clearPreviewLocal
+                ? 'bg-sky-500 text-white border-sky-500 shadow-sm'
+                : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>清晰图预览：{clearPreviewLocal ? '已开启' : '已关闭'}</span>
+          </button>
         </div>
       </div>
 
@@ -652,11 +716,13 @@ export const GallerySection: React.FC = () => {
         })}
       </div>
 
-      {/* Lightbox Modal with Data-Saver Preview + View Original Toggle */}
+      {/* Lightbox Modal with Data-Saver / Clear Preview + View Original Toggle */}
       {selectedPhoto && (() => {
-        const dataSaverSrc = getDataSaverSrc(selectedPhoto);
-        const hasDistinctOriginal = Boolean(dataSaverSrc && selectedPhoto.url && dataSaverSrc !== selectedPhoto.url);
-        const activePreviewSrc = viewingOriginal || !hasDistinctOriginal ? selectedPhoto.url : dataSaverSrc;
+        const basePreviewSrc = clearPreviewLocal
+          ? getClearPreviewSrc(selectedPhoto)
+          : getDataSaverSrc(selectedPhoto);
+        const hasDistinctOriginal = Boolean(basePreviewSrc && selectedPhoto.url && basePreviewSrc !== selectedPhoto.url);
+        const activePreviewSrc = viewingOriginal || !hasDistinctOriginal ? selectedPhoto.url : basePreviewSrc;
         const sizeBadge = selectedPhoto.fileSize ? ` (${(selectedPhoto.fileSize / (1024 * 1024)).toFixed(2)} MB)` : '';
         return (
           <div
@@ -693,7 +759,7 @@ export const GallerySection: React.FC = () => {
                     {loadingOriginal
                       ? '正在加载原图…'
                       : viewingOriginal
-                        ? '原图已加载 · 切换省流预览'
+                        ? `原图已加载 · 切回${clearPreviewLocal ? '清晰图' : '省流预览'}`
                         : `查看原图${sizeBadge}`}
                   </span>
                 </button>
@@ -733,7 +799,7 @@ export const GallerySection: React.FC = () => {
               className="max-w-5xl max-h-[85vh] overflow-hidden rounded-2xl flex flex-col items-center justify-center cursor-default"
             >
               <ZoomableImage
-                key={selectedPhoto.id}
+                key={`${selectedPhoto.id}-${clearPreviewLocal ? 'clear' : 'saver'}-${viewingOriginal ? 'orig' : 'prev'}`}
                 src={activePreviewSrc}
                 alt={selectedPhoto.title}
                 locale={locale}
@@ -751,13 +817,18 @@ export const GallerySection: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <h3 className="text-base font-bold font-serif-sc break-words">{selectedPhoto.originalFilename || selectedPhoto.title}</h3>
                   {hasDistinctOriginal && !viewingOriginal && (
-                    <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] text-sky-200">
-                      省流极速预览中
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] ${clearPreviewLocal ? 'bg-sky-500/25 text-sky-200' : 'bg-white/15 text-sky-200'}`}>
+                      {clearPreviewLocal ? '清晰图预览中 · 比原图更省流' : '省流极速预览中'}
                     </span>
                   )}
                   {hasDistinctOriginal && viewingOriginal && !loadingOriginal && (
                     <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] text-emerald-200">
                       已显示 100% 原图
+                    </span>
+                  )}
+                  {!hasDistinctOriginal && (
+                    <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] text-emerald-200">
+                      已显示原图
                     </span>
                   )}
                 </div>

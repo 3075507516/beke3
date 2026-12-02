@@ -15,6 +15,7 @@ import {
   WebDavBackupItem,
   User,
   WebSiteItem,
+  OtherFileItem,
   ViewMode,
   GlobalThemeMode,
   DeviceViewMode,
@@ -35,6 +36,7 @@ import {
   DEFAULT_BOOKS,
   DEFAULT_PHOTOS,
   DEFAULT_MEDIA,
+  DEFAULT_OTHER_FILES,
   DEFAULT_MAILS,
   DEFAULT_PRODUCTS,
   DEFAULT_ORDERS,
@@ -76,6 +78,8 @@ interface AppContextType {
   setPhotoFolders: React.Dispatch<React.SetStateAction<Array<{ id: string; name: string; createdAt: number }>>>;
   media: MediaItem[];
   setMedia: React.Dispatch<React.SetStateAction<MediaItem[]>>;
+  otherFiles: OtherFileItem[];
+  setOtherFiles: React.Dispatch<React.SetStateAction<OtherFileItem[]>>;
   mails: MailMessage[];
   setMails: React.Dispatch<React.SetStateAction<MailMessage[]>>;
   products: Product[];
@@ -140,6 +144,7 @@ interface AppContextType {
         bookIds?: string[];
         photoIds?: string[];
         mediaIds?: string[];
+        otherFileIds?: string[];
         productIds?: string[];
         websiteIds?: string[];
       };
@@ -361,6 +366,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     loadLocalStorage<MediaItem[]>(STORAGE_KEYS.MEDIA, DEFAULT_MEDIA)
   );
 
+  const [otherFiles, setOtherFiles] = useState<OtherFileItem[]>(() =>
+    loadLocalStorage<OtherFileItem[]>(STORAGE_KEYS.OTHER_FILES, DEFAULT_OTHER_FILES)
+  );
+
   const [mails, setMails] = useState<MailMessage[]>(() =>
     loadLocalStorage<MailMessage[]>(STORAGE_KEYS.MAILS, DEFAULT_MAILS)
   );
@@ -478,6 +487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       bookIds?: string[];
       photoIds?: string[];
       mediaIds?: string[];
+      otherFileIds?: string[];
       productIds?: string[];
       websiteIds?: string[];
     },
@@ -486,6 +496,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       books: Book[];
       photos: Photo[];
       media: MediaItem[];
+      otherFiles: OtherFileItem[];
       products: Product[];
       websites: WebSiteItem[];
       systemSettings: SystemSettings;
@@ -512,6 +523,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const exBook = new Set(exclude?.bookIds || []);
     const exPhoto = new Set(exclude?.photoIds || []);
     const exMedia = new Set(exclude?.mediaIds || []);
+    const exOther = new Set(exclude?.otherFileIds || []);
     const exProduct = new Set(exclude?.productIds || []);
     const exWebsite = new Set(exclude?.websiteIds || []);
 
@@ -527,11 +539,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     for (const ph of snap.photos) {
       if (exPhoto.has(ph.id) || ph.deleted) continue;
-      if (matches(ph.url) || matches(ph.thumbnail)) return true;
+      if (matches(ph.url) || matches(ph.thumbnail) || matches(ph.clearThumbnail)) return true;
     }
     for (const m of snap.media) {
       if (exMedia.has(m.id) || m.deleted) continue;
       if (matches(m.src) || matches(m.cover)) return true;
+    }
+    for (const o of snap.otherFiles || []) {
+      if (exOther.has(o.id) || o.deleted) continue;
+      if (matches(o.fileUrl)) return true;
     }
     for (const pr of snap.products) {
       if (exProduct.has(pr.id)) continue;
@@ -539,7 +555,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     for (const w of snap.websites) {
       if (exWebsite.has(w.id)) continue;
-      if (matches(w.poster)) return true;
+      if (matches(w.poster) || matches(w.logoUrl)) return true;
     }
     for (const sKey of ['avatarUrl', 'heroIntroImage', 'fullBackgroundUrl', 'customFontUrl'] as const) {
       if (matches(snap.systemSettings[sKey])) return true;
@@ -888,6 +904,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => saveLocalStorage(STORAGE_KEYS.PHOTOS, photos), [photos]);
   useEffect(() => saveLocalStorage('fox3_photo_folders', photoFolders), [photoFolders]);
   useEffect(() => saveLocalStorage(STORAGE_KEYS.MEDIA, media), [media]);
+  useEffect(() => saveLocalStorage(STORAGE_KEYS.OTHER_FILES, otherFiles), [otherFiles]);
   useEffect(() => saveLocalStorage(STORAGE_KEYS.PRODUCTS, products), [products]);
   useEffect(() => saveLocalStorage(STORAGE_KEYS.WEBSITES, websites), [websites]);
   useEffect(() => saveLocalStorage(STORAGE_KEYS.MAILS, mails), [mails]);
@@ -973,6 +990,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (payload.books) setBooks(payload.books);
           if (payload.photos) setPhotos(payload.photos);
           if (payload.media) setMedia(payload.media);
+          if (payload.otherFiles) setOtherFiles(payload.otherFiles);
           if (payload.mails) setMails(payload.mails);
           if (payload.products) setProducts(payload.products);
           if (payload.orders) setOrders(payload.orders);
@@ -1007,18 +1025,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const userMediaRevisionRef = useRef(0);
   const userMediaReadyRef = useRef(false);
   const userMediaLastSavedRef = useRef('');
-  const userMediaBaseRef = useRef<{ books: Book[]; photos: Photo[]; media: MediaItem[] }>({ books: [], photos: [], media: [] });
+  const userMediaBaseRef = useRef<{ books: Book[]; photos: Photo[]; media: MediaItem[]; otherFiles: OtherFileItem[] }>({ books: [], photos: [], media: [], otherFiles: [] });
   const [userMediaRetryKey, setUserMediaRetryKey] = useState(0);
   const [siteContentNeedsSeed, setSiteContentNeedsSeed] = useState(false);
   const applyPublicSiteContent = useCallback((data: any, initialized: boolean, legacyAvailable = false) => {
     const preserveLocalOwned = <T extends { id: string; ownerId?: string; [key: string]: any }>(published: T[], cached: T[]) => {
       const publishedIds = new Set(published.map(item => item.id));
-      const hasLocalFile = (item: T) => ['url', 'src', 'fileUrl', 'cover', 'thumbnail', 'poster', 'icon'].some(key => {
+      const hasLocalFile = (item: T) => ['url', 'src', 'fileUrl', 'cover', 'thumbnail', 'clearThumbnail', 'poster', 'logoUrl', 'icon'].some(key => {
         const value = item[key];
         return typeof value === 'string' && (value.startsWith('idb_file_') || value.startsWith('data:') || value.startsWith('blob:'));
       }) || (Array.isArray(item.images) && item.images.some((url: unknown) => typeof url === 'string' && /^(?:idb_file_|data:|blob:)/i.test(url))) || (typeof item.content === 'string' && /(?:idb_file_|data:|blob:)/i.test(item.content));
       const localById = new Map(cached.filter(hasLocalFile).map(item => [item.id, item]));
-      const hasRemoteFile = (item: T) => ['url', 'src', 'fileUrl', 'cover', 'thumbnail', 'poster', 'icon'].some(key => {
+      const hasRemoteFile = (item: T) => ['url', 'src', 'fileUrl', 'cover', 'thumbnail', 'clearThumbnail', 'poster', 'logoUrl', 'icon'].some(key => {
         const value = item[key];
         return typeof value === 'string' && value.length > 0 && !/^(?:idb_file_|data:|blob:)/i.test(value);
       }) || (Array.isArray(item.images) && item.images.some((url: unknown) => typeof url === 'string' && !/^(?:idb_file_|data:|blob:)/i.test(url)));
@@ -1035,6 +1053,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (Array.isArray(data?.photos)) setPhotos(prev => preserveLocalOwned(data.photos, prev));
       if (Array.isArray(data?.photoFolders)) setPhotoFolders(data.photoFolders);
       if (Array.isArray(data?.media)) setMedia(prev => preserveLocalOwned(data.media, prev));
+      if (Array.isArray(data?.otherFiles)) setOtherFiles(prev => preserveLocalOwned(data.otherFiles, prev));
       if (Array.isArray(data?.products)) setProducts(prev => preserveLocalOwned(data.products, prev));
       if (Array.isArray(data?.websites)) setWebsites(prev => preserveLocalOwned(data.websites, prev));
     } else if (!getAdminSessionToken()) {
@@ -1042,6 +1061,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setPosts([]); setBooks(prev => prev.filter(item => item.ownerId && item.ownerId !== 'user_fox_admin'));
       setPhotos(prev => prev.filter(item => item.ownerId && item.ownerId !== 'user_fox_admin'));
       setMedia(prev => prev.filter(item => item.ownerId && item.ownerId !== 'user_fox_admin'));
+      setOtherFiles(prev => prev.filter(item => item.ownerId && item.ownerId !== 'user_fox_admin'));
       setPhotoFolders([]); setProducts([]); setWebsites([]);
     }
     if (data?.systemSettings && typeof data.systemSettings === 'object') {
@@ -1108,6 +1128,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     photos: Photo[];
     photoFolders: Array<{ id: string; name: string; createdAt: number }>;
     media: MediaItem[];
+    otherFiles: OtherFileItem[];
     products: Product[];
     websites: WebSiteItem[];
     systemSettings: SystemSettings;
@@ -1120,6 +1141,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     photos,
     photoFolders,
     media,
+    otherFiles,
     products,
     websites,
     systemSettings,
@@ -1133,6 +1155,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     photos,
     photoFolders,
     media,
+    otherFiles,
     products,
     websites,
     systemSettings,
@@ -1143,17 +1166,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const buildPublicSiteContentPayload = useCallback(() => {
     const snap = latestSiteDataRef.current;
-    const publicSettingKeys = ['siteName', 'headerTagline', 'shopCategories', 'themeColor', 'customPaletteBg', 'fullBackgroundUrl', 'avatarUrl', 'heroIntroImage', 'heroBadge', 'heroTitle', 'heroSubtitle', 'transparentCards', 'bottomButtonsEnabled', 'hideNonBlogForGuests', 'allowUserMediaManagement', 'allowPublicSitesAccess', 'globalTheme', 'deviceView', 'mobileTheme', 'timezone', 'fontFamily', 'customFontName', 'customFontUrl', 'uploadedThemeName'];
+    const publicSettingKeys = ['siteName', 'headerTagline', 'shopCategories', 'themeColor', 'customPaletteBg', 'fullBackgroundUrl', 'avatarUrl', 'heroIntroImage', 'heroBadge', 'heroTitle', 'heroSubtitle', 'transparentCards', 'bottomButtonsEnabled', 'hideNonBlogForGuests', 'allowUserMediaManagement', 'allowPublicSitesAccess', 'allowPublicOtherFilesAccess', 'showSiteLogos', 'galleryClearPreview', 'globalTheme', 'deviceView', 'mobileTheme', 'timezone', 'fontFamily', 'customFontName', 'customFontUrl', 'uploadedThemeName'];
     const hasLocalUrl = (value: unknown) => typeof value === 'string' && /^(?:idb_file_|data:|blob:)/i.test(value);
     const removeLocalRefs = (value: string) => value.replace(/(?:idb_file_[\w.-]+|data:[^\s"'<>)]*)/gi, '');
     const publicSettings = Object.fromEntries(publicSettingKeys.filter(key => (snap.systemSettings as any)[key] !== undefined && !hasLocalUrl((snap.systemSettings as any)[key])).map(key => [key, (snap.systemSettings as any)[key]]));
     const publicPosts = snap.posts.map(post => ({ ...post, cover: hasLocalUrl(post.cover) ? undefined : post.cover, content: typeof post.content === 'string' ? removeLocalRefs(post.content) : post.content }));
     const publicBooks = snap.books.filter(book => !hasLocalUrl(book.fileUrl)).map(({ content: _localText, ...book }) => ({ ...book, cover: hasLocalUrl(book.cover) ? undefined : book.cover }));
-    const publicPhotos = snap.photos.filter(photo => !hasLocalUrl(photo.url)).map(photo => ({ ...photo, thumbnail: hasLocalUrl(photo.thumbnail) ? undefined : photo.thumbnail }));
+    const publicPhotos = snap.photos.filter(photo => !hasLocalUrl(photo.url)).map(photo => ({ ...photo, thumbnail: hasLocalUrl(photo.thumbnail) ? undefined : photo.thumbnail, clearThumbnail: hasLocalUrl(photo.clearThumbnail) ? undefined : photo.clearThumbnail }));
     const publicMedia = snap.media.filter(item => !hasLocalUrl(item.src)).map(item => ({ ...item, cover: hasLocalUrl(item.cover) ? undefined : item.cover }));
+    const publicOtherFiles = snap.otherFiles.filter(item => !hasLocalUrl(item.fileUrl));
     const publicProducts = snap.products.map(product => ({ ...product, images: Array.isArray(product.images) ? product.images.filter(url => !hasLocalUrl(url)) : product.images }));
-    const publicWebsites = snap.websites.map(item => ({ ...item, poster: hasLocalUrl(item.poster) ? undefined : item.poster }));
-    const data: Record<string, any> = { posts: publicPosts, books: publicBooks, photos: publicPhotos, photoFolders: snap.photoFolders, media: publicMedia, products: publicProducts, websites: publicWebsites, systemSettings: publicSettings };
+    const publicWebsites = snap.websites.map(item => ({ ...item, poster: hasLocalUrl(item.poster) ? undefined : item.poster, logoUrl: hasLocalUrl(item.logoUrl) ? undefined : item.logoUrl }));
+    const data: Record<string, any> = { posts: publicPosts, books: publicBooks, photos: publicPhotos, photoFolders: snap.photoFolders, media: publicMedia, otherFiles: publicOtherFiles, products: publicProducts, websites: publicWebsites, systemSettings: publicSettings };
     if (isGlobalThemeMode(snap.themeMode)) data.themeMode = snap.themeMode;
     return { data, serializedData: JSON.stringify(data) };
   }, []);
@@ -1235,11 +1259,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }, delay);
     return () => { if (siteContentTimeoutRef.current) clearTimeout(siteContentTimeoutRef.current); };
-  }, [posts, books, photos, photoFolders, media, products, websites, systemSettings, themeMode, currentUser, siteContentNeedsSeed, persistSiteContentNow]);
+  }, [posts, books, photos, photoFolders, media, otherFiles, products, websites, systemSettings, themeMode, currentUser, siteContentNeedsSeed, persistSiteContentNow]);
 
   const userMediaSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const userMediaLocalStateRef = useRef({ books, photos, media });
-  userMediaLocalStateRef.current = { books, photos, media };
+  const userMediaLocalStateRef = useRef({ books, photos, media, otherFiles });
+  userMediaLocalStateRef.current = { books, photos, media, otherFiles };
   useEffect(() => {
     const user = currentUser?.role === 'user' ? currentUser : null;
     const token = getUserSessionToken();
@@ -1253,10 +1277,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let cancelled = false;
     const own = <T extends { ownerId?: string; ownerUsername?: string }>(items: T[]) => items.filter(item => item.ownerId === user.id || (!item.ownerId && item.ownerUsername?.toLowerCase() === user.username.toLowerCase()));
     const isLocalFile = (value: unknown) => typeof value === 'string' && /^(?:idb_file_|data:|blob:)/i.test(value);
-    const makeShareable = (data: { books: Book[]; photos: Photo[]; media: MediaItem[] }) => ({
+    const makeShareable = (data: { books: Book[]; photos: Photo[]; media: MediaItem[]; otherFiles: OtherFileItem[] }) => ({
       books: data.books.filter(item => !isLocalFile(item.fileUrl)),
       photos: data.photos.filter(item => !isLocalFile(item.url)),
       media: data.media.filter(item => !isLocalFile(item.src)),
+      otherFiles: data.otherFiles.filter(item => !isLocalFile(item.fileUrl)),
     });
     const mergeUserItems = <T extends { id: string; ownerId?: string; ownerUsername?: string; [key: string]: any }>(previous: T[], incoming: T[], initialized: boolean) => {
       const isOwner = (item: T) => item.ownerId === user.id || (!item.ownerId && item.ownerUsername?.toLowerCase() === user.username.toLowerCase());
@@ -1273,13 +1298,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!response.ok || envelope?.success !== true) throw new Error(envelope?.error || '用户媒体读取失败');
         if (cancelled) return;
         const initialized = Boolean(envelope.initialized);
-        const data = envelope.data || { books: [], photos: [], media: [] };
+        const data = envelope.data || { books: [], photos: [], media: [], otherFiles: [] };
         setBooks(prev => mergeUserItems(prev, Array.isArray(data.books) ? data.books : [], initialized));
         setPhotos(prev => mergeUserItems(prev, Array.isArray(data.photos) ? data.photos : [], initialized));
         setMedia(prev => mergeUserItems(prev, Array.isArray(data.media) ? data.media : [], initialized));
+        setOtherFiles(prev => mergeUserItems(prev, Array.isArray(data.otherFiles) ? data.otherFiles : [], initialized));
         userMediaRevisionRef.current = Number(envelope.revision || 0);
-        const serverData = makeShareable({ books: own(data.books || []), photos: own(data.photos || []), media: own(data.media || []) });
-        userMediaBaseRef.current = initialized ? serverData : { books: [], photos: [], media: [] };
+        const serverData = makeShareable({ books: own(data.books || []), photos: own(data.photos || []), media: own(data.media || []), otherFiles: own(data.otherFiles || []) });
+        userMediaBaseRef.current = initialized ? serverData : { books: [], photos: [], media: [], otherFiles: [] };
         userMediaLastSavedRef.current = initialized ? JSON.stringify(serverData) : '';
         userMediaReadyRef.current = true;
       })
@@ -1299,6 +1325,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       books: snap.books.filter(item => isOwner(item) && !isLocalFile(item.fileUrl)).map(({ content: _localText, ...book }) => book),
       photos: snap.photos.filter(item => isOwner(item) && !isLocalFile(item.url)),
       media: snap.media.filter(item => isOwner(item) && !isLocalFile(item.src)),
+      otherFiles: snap.otherFiles.filter(item => isOwner(item) && !isLocalFile(item.fileUrl)),
     };
     return { user, isOwner, isLocalFile, data, serialized: JSON.stringify(data) };
   }, []);
@@ -1336,11 +1363,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               books: (latestEnvelope.data?.books || []).filter(isOwner),
               photos: (latestEnvelope.data?.photos || []).filter(isOwner),
               media: (latestEnvelope.data?.media || []).filter(isOwner),
+              otherFiles: (latestEnvelope.data?.otherFiles || []).filter(isOwner),
             };
             const localNow = {
               books: userMediaLocalStateRef.current.books.filter(isOwner),
               photos: userMediaLocalStateRef.current.photos.filter(isOwner),
               media: userMediaLocalStateRef.current.media.filter(isOwner),
+              otherFiles: userMediaLocalStateRef.current.otherFiles.filter(isOwner),
             };
             const mergeChanges = <T extends { id: string }>(baseItems: T[], localItems: T[], remoteItems: T[]) => {
               const base = new Map(baseItems.map(item => [item.id, item]));
@@ -1361,6 +1390,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               books: mergeChanges(baseline.books, localNow.books, latest.books),
               photos: mergeChanges(baseline.photos, localNow.photos, latest.photos),
               media: mergeChanges(baseline.media, localNow.media, latest.media),
+              otherFiles: mergeChanges(baseline.otherFiles, localNow.otherFiles, latest.otherFiles),
             };
             userMediaRevisionRef.current = Number(latestEnvelope.revision || userMediaRevisionRef.current);
             userMediaBaseRef.current = latest;
@@ -1374,6 +1404,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setBooks(prev => mergeState(prev, rebased.books));
             setPhotos(prev => mergeState(prev, rebased.photos));
             setMedia(prev => mergeState(prev, rebased.media));
+            setOtherFiles(prev => mergeState(prev, rebased.otherFiles));
             setSyncState(prev => ({ ...prev, status: 'syncing', message: '已合并其他设备的文件更新，正在重试保存' }));
             return;
           }
@@ -1396,7 +1427,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }, delay);
     return () => { if (userMediaSaveTimeoutRef.current) clearTimeout(userMediaSaveTimeoutRef.current); };
-  }, [books, photos, media, currentUser, userMediaRetryKey, buildUserMediaPayload, persistUserMediaNow]);
+  }, [books, photos, media, otherFiles, currentUser, userMediaRetryKey, buildUserMediaPayload, persistUserMediaNow]);
 
   useEffect(() => {
     const flushOnLeave = () => {
@@ -1456,6 +1487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         bookIds?: string[];
         photoIds?: string[];
         mediaIds?: string[];
+        otherFileIds?: string[];
         productIds?: string[];
         websiteIds?: string[];
       };
@@ -1707,7 +1739,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const backupData: Record<string, any> = { format: 'fox3-backup', version: 1, backupDate: new Date().toISOString(), scope };
     if (scope === 'full' || scope === 'posts') backupData.posts = posts;
     if (scope === 'full' || scope === 'books') backupData.books = books;
-    if (scope === 'full' || scope === 'media') { backupData.photos = photos; backupData.media = media; }
+    if (scope === 'full' || scope === 'media') { backupData.photos = photos; backupData.media = media; backupData.otherFiles = otherFiles; }
     if (scope === 'full' || scope === 'settings') {
       backupData.systemSettings = redactSecrets(systemSettings);
       backupData.themeMode = themeMode;
@@ -1779,6 +1811,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if ((scope === 'full' || scope === 'books') && Array.isArray(data.books)) setBooks(data.books);
       if ((scope === 'full' || scope === 'media') && Array.isArray(data.photos)) setPhotos(data.photos);
       if ((scope === 'full' || scope === 'media') && Array.isArray(data.media)) setMedia(data.media);
+      if ((scope === 'full' || scope === 'media') && Array.isArray(data.otherFiles)) setOtherFiles(data.otherFiles);
       if ((scope === 'full' || scope === 'settings') && data.systemSettings) setSystemSettings(prev => ({ ...prev, ...data.systemSettings }));
       if ((scope === 'full' || scope === 'settings') && isGlobalThemeMode(data.themeMode)) setThemeMode(data.themeMode);
       setSyncState(prev => ({ ...prev, status: 'idle', message: '已从远端恢复数据；请执行跨设备同步以持久保存到同步库' }));
@@ -1821,6 +1854,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPhotoFolders,
         media,
         setMedia,
+        otherFiles,
+        setOtherFiles,
         mails,
         setMails,
         products,

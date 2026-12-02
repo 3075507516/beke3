@@ -17,15 +17,14 @@
 * **16 款系统级怀旧与现代设计主题中心**：
   * 内置 16 款主题：微软 Windows 98 怀旧、麦金塔 Classic Platinum、赛博朋克霓虹、北欧极简原木、复古皮质笔记本、工程架构蓝图、现代流体玻璃、极光玻璃、新野兽派、柔雾粉彩、编辑部留白，以及珍珠雾白、鼠尾草工坊、陶土暖意、海岸蓝调、丝绒梅紫。
   * 彻底移除夜间深色模式强制覆盖。
-* **网站图床与网址导航中枢 (Sites & Image Host Hub)**：
-  * 默认对管理员开放，并在设置区及中枢顶部提供 **「非管理员可见」** 开关：开启后普通登录用户与访客（非访客隐私限制下）也可浏览站长精选网站/图床与导出书签，新增/导入/删除操作仍仅限管理员。
-  * 支持快捷添加和管理网站与图床，默认集成高速公共图床 (`https://img.001315.xyz/`)，提供海报卡片和完整网址详细列表两种查看方式。
-  * 支持单个/批量导入导出书签，导出 Netscape HTML（浏览器可导入）或 TXT，支持浏览器书签 HTML、TXT、JSON 文件导入。
-* **极限省流图片图库与原图按需切换**：
-  * 新上传图片自动生成最长边 `360px` 的超轻量 WebP（低质量高压缩）省流缩略图并记录原图字节大小；**列表卡片与点开预览均默认优先加载超轻量省流缩略图**（外链大图如 Unsplash 自动附带轻量尺寸参数），彻底解决大图加载慢与流量消耗问题。
-  * 灯箱预览顶部提供 **「查看原图 (X.XX MB)」** 独立按钮（支持加载中提示与「省流极速预览中 / 已显示 100% 原图」状态切换），仅在用户主动点击时才下载完整高清原图。
-  * 预览支持触摸屏双指缩放和拖动，也提供放大、缩小、重置按钮；详细列表显示真实像素尺寸，旧图在首次打开原图预览时自动补录尺寸。
-  * 页面全面开启手机双指捏合放大 (`pinch-zoom`)，可随时放大查看任意小字细节；如果对象存储不可用、仅在本机 IndexedDB 回退，则不能跨设备读取原图或缩略图。
+* **网站图床与网址导航中枢 (Sites & Image Host Hub) & 其它文件区**：
+  * **网站与图床中心**：默认对管理员开放，提供 **「非管理员可见」** 开关；支持 **原海报卡片、手机适配中图、手机适配小图、完整网址列表** 4 种显示模式，支持关键词搜索（网址/名称/说明）、倒序/顺序排序、**批量删除**（同步清理存储桶图标与海报）、以及每个书签独立 **「获取 Logo」**（默认关闭显示「显示 Logo」以零流量浏览；并明示：**带 logo 书签上传和下载更费流量**）。
+  * **其它文件区（位于网站与图床中心右侧）**：支持上传与下载 `.apk`、`.zip`、`.rar`、`.7z`、`.tar.gz` 等任意通用文件并保留原文件名；拥有与相册一致的 4 种视图、批量 ZIP 打包下载、全选/批量删除（联动删除存储桶对应原文件），并附带管理员 **「非管理员可见」** 开关（默认关闭）。
+  * **底部按键总开关**：管理员与普通用户设置区的「电脑/响应式视图」右侧新增 **「底部按键」开关**（默认关闭），关闭时不渲染手机端底部导航栏。
+* **极限省流图片图库、「清晰图预览」与原图按需切换**：
+  * 新上传图片自动生成最长边 `360px` 的超轻量 WebP 省流缩略图与最长边 `1280px` 的省流清晰图（`clearThumbnail`）。
+  * 批量上传右侧新增 **「清晰图预览」开关（默认关闭）**：关闭时列表与点开预览均加载超轻量缩略图；开启时点开预览以比原图更省流、又比缩略图更清晰的清晰图展示；两种模式下顶部均保留 **「查看原图 (X.XX MB)」** 按钮随时查看 100% 原图。
+  * 预览支持触摸屏双指缩放和拖动，也提供放大、缩小、重置按钮；详细列表显示真实像素尺寸，页面全面开启手机双指捏合放大 (`pinch-zoom`)。
 * **全站字体切换与本地字体上传（设置区底部）**：
   * 支持一键切换 **系统默认字体**、**中文楷书**、**幼圆**、**秦篆**，并支持上传本地 `.ttf` / `.otf` / `.woff` / `.woff2` / `.ttc` 字体文件持久生效（同步存入浏览器 IndexedDB，可选传至云端对象存储以跨设备加载）。
 * **站内邮件中枢（发信区 / 收信区双分区）与注册验证码**：
@@ -128,24 +127,62 @@ Cloudflare Pages Functions / Node 服务端从部署环境读取至少 6 字符�
 
 ---
 
-### 5. Docker & docker-compose 一键全栈容器化部署
+### 5. Docker 工作流构建、Cloady.io 拉取修复、独角鲸平台与独立 VPS 全栈部署
 
-本项目已升级为全栈 Node 22 + 内置持久化 SQLite/R2 兼容层的多阶段构建 `Dockerfile` 与 `docker-compose.yml`（默认持久化数据卷 `fox3_data:/app/.data`）：
+本项目已内置多阶段构建 `Dockerfile`（Node 22 + 持久化 `/app/.data` SQLite/R2 兼容层 + `/api/health` 健康检查）、`docker-compose.yml` 与 GitHub Actions 自动工作流 **`.github/workflows/docker-publish.yml`**。
 
+#### 5.1 GitHub Actions Docker 工作流运行方法 & 支持的仓库/平台
+1. **开启 Actions 推送权限（防工作流失败必做）**：打开你的 GitHub 仓库 → **Settings → Actions → General** → 拉到页面底部 **Workflow permissions**，选择 **Read and write permissions** 并保存（否则向 `ghcr.io` 推送镜像会报 403 权限拒绝）。
+2. **运行工作流一键出包**：
+   * 打开仓库顶部的 **Actions** → 左侧点击 **Docker Build & Publish (一键构建与镜像推送)** → 点击右侧 **Run workflow**（默认构建 `latest` 标签与通用 `linux/amd64` 架构；每次推送 `main` / `master` 也会自动构建）。
+   * 构建完成后点开本次工作流日志底部的 **Summary**，系统会自动输出已转为**全小写**的“一键粘贴镜像名称”：
+     ```text
+     ghcr.io/<你的小写github用户名>/fox3:latest
+     ```
+3. **支持的镜像仓库与部署平台**：
+   * **仓库**：默认零配置推送至 **GitHub Container Registry (`ghcr.io`)**；若在仓库 Secrets 添加 `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`，工作流还会同时推送到 **Docker Hub**（国内服务器/小型平台拉取更快）。
+   * **部署平台**：支持 **Cloady.io**、**独角鲸平台**、**ClawCloud Run**、**Zeabur**、**Sealos**、**1Panel**、**Portainer**、**Render / Railway** 及任何 **Linux VPS**。
+
+#### 5.2 Cloady.io 等平台拉取 Docker 失败 & 工作流失败彻底解决清单
+* **报错 `pull access denied` / `unauthorized`**：GitHub 首次推送包时默认是 **Private（私有）**。请前往 GitHub 个人主页 → **Packages** → 点对应包名 → **Package settings** → **Change visibility** → 改为 **Public（公开）**。
+* **镜像名称大小写报错**：GitHub 用户名含大写字母时不能直接填，必须使用工作流输出的**全小写**地址（如 `ghcr.io/alice/fox3:latest`）。
+* **容器平台不兼容新版 OCI provenance 索引**：`.github/workflows/docker-publish.yml` 已显式关闭 `provenance: false` 与 `sbom: false`，输出标准单层 Docker 镜像清单，兼容 Cloady.io、独角鲸与老版本容器引擎。
+* **挂载权限报错**：`Dockerfile` 已自动创建并授权 `chmod -R 777 /app/.data`，兼容非 root UID 容器环境。
+
+#### 5.3 独立列出：【独角鲸平台】及类似小型容器平台（Cloady.io / ClawCloud / Zeabur / Sealos）详细部署流程
+1. 确认工作流绿勾完成，且 GitHub Packages 已将镜像改为 **Public**。
+2. 登录 **独角鲸平台**（或 Cloady.io / ClawCloud / Sealos）控制台 → 新建应用 → 选择 **容器镜像部署 / Docker 镜像部署**。
+3. **粘贴镜像名称**：填入 `ghcr.io/<你的小写用户名>/fox3:latest`（若配置了 Docker Hub Secret，也可填 `<小写用户名>/fox3:latest`）。
+4. **设置端口与健康检查**：容器端口填 **`80`**，开启 HTTP 公网访问；健康检查路径（如有）填 `/api/health`。
+5. **挂载持久化存储卷（必设，防重启丢数据）**：新增持久卷，挂载路径（Mount Path）填 **`/app/.data`**。
+6. **填写必填环境变量**：
+   * `NODE_ENV=production`
+   * `PORT=80`
+   * `ADMIN_USERNAME=fox`
+   * `ADMIN_PASSWORD=<你自己设定的至少6位管理员密码>`
+   * `ADMIN_SESSION_SECRET=<至少32位高强度随机字符串>`
+7. 点击部署/启动容器，状态变为 Running 后打开平台分配的访问地址即可完整使用全部功能。
+
+#### 5.4 独立 VPS 服务器（Ubuntu / Debian / CentOS）详细部署操作流程
 ```bash
-# 1. 克隆代码
+# 1. 安装 Docker（如已安装可跳过）
+curl -fsSL https://get.docker.com | sh && systemctl enable --now docker
+
+# 2. 方式一：直接拉取 GitHub Actions 构建好的镜像运行（小内存 VPS 首选）
+docker pull ghcr.io/<你的小写用户名>/fox3:latest
+docker run -d --name fox3 --restart always \
+  -p 8080:80 \
+  -v /opt/fox3-data:/app/.data \
+  -e ADMIN_USERNAME=fox \
+  -e ADMIN_PASSWORD="你的管理员密码" \
+  -e ADMIN_SESSION_SECRET="请替换为至少32位高强度随机字符串12345678" \
+  ghcr.io/<你的小写用户名>/fox3:latest
+
+# 2. 方式二：或在 VPS 本地源码构建启动
 git clone <your-repo-url> && cd fox3
-
-# 2. (可选) 设置环境变量，例如管理员密码与会话密钥
-export ADMIN_PASSWORD="your-strong-password"
-export ADMIN_SESSION_SECRET="your-at-least-32-chars-random-secret-key"
-
-# 3. 一键构建并启动
-docker-compose up -d --build
-
-# 4. 访问站点
-http://<你的服务器IP>:8080
+ADMIN_PASSWORD="你的管理员密码" ADMIN_SESSION_SECRET="至少32位随机密钥..." docker compose up -d --build
 ```
+* 随后访问 `http://<你的VPS_IP>:8080`；如需绑定域名并开启 HTTPS，使用 Caddy（`reverse_proxy 127.0.0.1:8080`）或 Nginx / 1Panel 反向代理指向 `127.0.0.1:8080`，并在防火墙放行 `80/443/8080` 端口即可。
 
 ---
 

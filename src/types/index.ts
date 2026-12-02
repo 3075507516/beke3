@@ -60,12 +60,30 @@ export interface Photo {
   url: string;
   originalFilename?: string;
   thumbnail?: string;
+  clearThumbnail?: string;
   category: string;
   folderId?: string; // photo folder/album id
   folderName?: string;
   width?: number;
   height?: number;
   fileSize?: number;
+  description?: string;
+  createdAt: number;
+  updatedAt: number;
+  deleted?: boolean;
+}
+
+export interface OtherFileItem {
+  id: string;
+  ownerId?: string;
+  ownerUsername?: string;
+  name: string;
+  originalFilename?: string;
+  fileUrl: string;
+  fileSize: number;
+  mimeType?: string;
+  extension?: string;
+  category?: string;
   description?: string;
   createdAt: number;
   updatedAt: number;
@@ -266,6 +284,9 @@ export interface SystemSettings {
   allowRegistration: boolean;
   allowUserMediaManagement?: boolean;
   allowPublicSitesAccess?: boolean;
+  allowPublicOtherFilesAccess?: boolean;
+  showSiteLogos?: boolean;
+  galleryClearPreview?: boolean;
   totalCapacityBytes: number;
   usedCapacityBytes: number;
   storageConfig: StorageConfig;
@@ -349,6 +370,7 @@ export interface WebSiteItem {
   title: string;
   url: string;
   poster: string;
+  logoUrl?: string;
   description: string;
   createdAt: number;
   updatedAt?: number;

@@ -459,6 +459,21 @@ export const SettingsSection: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => updateSystemSettings({ bottomButtonsEnabled: !systemSettings.bottomButtonsEnabled })}
+              aria-pressed={Boolean(systemSettings.bottomButtonsEnabled)}
+              className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border transition min-h-[40px] ${
+                systemSettings.bottomButtonsEnabled
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+              title="开关手机端底部快捷导航按键（默认关闭）"
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>底部按键：{systemSettings.bottomButtonsEnabled ? '已开启' : '已关闭'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowMobileSkinPicker(prev => !prev)}
               className="flex items-center gap-1.5 px-3.5 py-2 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 text-sky-700 dark:text-sky-300 text-xs font-semibold rounded-xl transition min-h-[40px]"
               title="选择并切换 6 款时尚手机界面"

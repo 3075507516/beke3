@@ -38,6 +38,7 @@ export interface Translations {
     blog: string;
     bookmarks: string;
     sites?: string;
+    otherFiles?: string;
     books: string;
     gallery: string;
     media: string;
@@ -233,6 +234,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
       blog: '博客',
       bookmarks: '收藏',
       sites: '网站图床',
+      otherFiles: '其它文件',
       books: '书架',
       gallery: '相册',
       media: '影音',
@@ -420,6 +422,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
       blog: '部落格',
       bookmarks: '收藏',
       sites: '網站圖床',
+      otherFiles: '其他檔案',
       books: '書架',
       gallery: '相簿',
       media: '影音',
@@ -607,6 +610,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
       blog: 'Blog',
       bookmarks: 'Bookmarks',
       sites: 'Websites & Host',
+      otherFiles: 'Other Files',
       books: 'Bookshelf',
       gallery: 'Gallery',
       media: 'Media',
@@ -794,6 +798,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
       blog: '블로그',
       bookmarks: '북마크',
       sites: '웹사이트 및 이미지호스트',
+      otherFiles: '기타 파일',
       books: '서재',
       gallery: '갤러리',
       media: '미디어',
@@ -981,6 +986,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
       blog: 'المدونة',
       bookmarks: 'المحفوظات',
       sites: 'المواقع ومستودع الصور',
+      otherFiles: 'ملفات أخرى',
       books: 'المكتبة',
       gallery: 'معرض الصور',
       media: 'الوسائط',
@@ -1168,6 +1174,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
       blog: 'ब्लॉग',
       bookmarks: 'बुकमार्क',
       sites: 'वेबसाइटें और इमेज होस्ट',
+      otherFiles: 'अन्य फ़ाइलें',
       books: 'पुस्तकालय',
       gallery: 'गैलरी',
       media: 'मीडिया',

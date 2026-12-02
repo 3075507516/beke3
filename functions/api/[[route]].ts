@@ -1492,7 +1492,7 @@ export const onRequest = async (context: any) => {
       )`).run();
       const current = await env.DB.prepare('SELECT value, revision, updatedAt FROM fox3_user_media WHERE userId = ?').bind(user.id).first();
       if (request.method === 'GET') {
-        return Response.json({ success: true, initialized: Boolean(current?.value), revision: Number(current?.revision || 0), updatedAt: Number(current?.updatedAt || 0), data: current?.value ? JSON.parse(String(current.value)) : { books: [], photos: [], media: [] } }, { headers: { ...Object.fromEntries(headers.entries()), 'Cache-Control': 'no-store' } });
+        return Response.json({ success: true, initialized: Boolean(current?.value), revision: Number(current?.revision || 0), updatedAt: Number(current?.updatedAt || 0), data: current?.value ? JSON.parse(String(current.value)) : { books: [], photos: [], media: [], otherFiles: [] } }, { headers: { ...Object.fromEntries(headers.entries()), 'Cache-Control': 'no-store' } });
       }
       if (request.method !== 'POST') return Response.json({ success: false, error: 'Method not allowed' }, { status: 405, headers });
       const length = Number(request.headers.get('content-length') || 0);
@@ -1510,8 +1510,9 @@ export const onRequest = async (context: any) => {
       if (!Number.isInteger(expectedRevision) || expectedRevision < 0) return Response.json({ success: false, error: '个人媒体版本号无效，请重新加载' }, { status: 400, headers });
       const definitions: Record<string, string[]> = {
         books: ['id','title','author','format','cover','description','fileSize','fileUrl','displayFilename','createdAt','updatedAt'],
-        photos: ['id','title','url','originalFilename','thumbnail','category','folderId','folderName','width','height','fileSize','description','createdAt','updatedAt'],
+        photos: ['id','title','url','originalFilename','thumbnail','clearThumbnail','category','folderId','folderName','width','height','fileSize','description','createdAt','updatedAt'],
         media: ['id','type','title','originalFilename','artist','src','cover','duration','fileSize','uploadedAt','createdAt','updatedAt'],
+        otherFiles: ['id','name','originalFilename','fileUrl','fileSize','mimeType','extension','category','description','createdAt','updatedAt'],
       };
       const clean: Record<string, any[]> = {};
       for (const [kind, allowed] of Object.entries(definitions)) {
@@ -1606,8 +1607,8 @@ export const onRequest = async (context: any) => {
         revision INTEGER NOT NULL DEFAULT 1,
         updatedAt INTEGER NOT NULL
       )`).run();
-      const publicFields = ['posts', 'books', 'photos', 'photoFolders', 'media', 'products', 'websites', 'systemSettings', 'themeMode'];
-      const publicSettings = ['siteName', 'headerTagline', 'shopCategories', 'themeColor', 'customPaletteBg', 'fullBackgroundUrl', 'avatarUrl', 'heroIntroImage', 'heroBadge', 'heroTitle', 'heroSubtitle', 'transparentCards', 'bottomButtonsEnabled', 'hideNonBlogForGuests', 'allowUserMediaManagement', 'allowPublicSitesAccess', 'globalTheme', 'deviceView', 'mobileTheme', 'timezone', 'fontFamily', 'customFontName', 'customFontUrl', 'uploadedThemeName'];
+      const publicFields = ['posts', 'books', 'photos', 'photoFolders', 'media', 'otherFiles', 'products', 'websites', 'systemSettings', 'themeMode'];
+      const publicSettings = ['siteName', 'headerTagline', 'shopCategories', 'themeColor', 'customPaletteBg', 'fullBackgroundUrl', 'avatarUrl', 'heroIntroImage', 'heroBadge', 'heroTitle', 'heroSubtitle', 'transparentCards', 'bottomButtonsEnabled', 'hideNonBlogForGuests', 'allowUserMediaManagement', 'allowPublicSitesAccess', 'allowPublicOtherFilesAccess', 'showSiteLogos', 'galleryClearPreview', 'globalTheme', 'deviceView', 'mobileTheme', 'timezone', 'fontFamily', 'customFontName', 'customFontUrl', 'uploadedThemeName'];
       const cleanRecords = (value: unknown, kind: string): any[] => {
         if (!Array.isArray(value)) return [];
         const adminUsername = String(env.ADMIN_USERNAME || 'fox').trim().toLowerCase();
@@ -1617,18 +1618,19 @@ export const onRequest = async (context: any) => {
           if (!isPublicOwner) return false;
           // Browser-only IndexedDB/data/blob URLs cannot be resolved from another device
           // and must never bloat the canonical D1 snapshot.
-          const fileField = kind === 'books' ? 'fileUrl' : kind === 'photos' ? 'url' : kind === 'media' ? 'src' : '';
+          const fileField = kind === 'books' || kind === 'otherFiles' ? 'fileUrl' : kind === 'photos' ? 'url' : kind === 'media' ? 'src' : '';
           const fileUrl = fileField ? item[fileField] : '';
           return !(typeof fileUrl === 'string' && /^(?:idb_file_|data:|blob:)/i.test(fileUrl));
         }).map((item: any) => {
           const allowed: Record<string, string[]> = {
             posts: ['id','title','summary','content','category','tags','cover','author','views','likes','createdAt','updatedAt'],
             books: ['id','title','author','format','cover','description','fileSize','fileUrl','displayFilename','createdAt','updatedAt'],
-            photos: ['id','title','url','originalFilename','thumbnail','category','folderId','folderName','width','height','fileSize','description','createdAt','updatedAt'],
+            photos: ['id','title','url','originalFilename','thumbnail','clearThumbnail','category','folderId','folderName','width','height','fileSize','description','createdAt','updatedAt'],
             photoFolders: ['id','name','createdAt'],
             media: ['id','type','title','originalFilename','artist','src','cover','duration','fileSize','uploadedAt','createdAt','updatedAt'],
+            otherFiles: ['id','name','originalFilename','fileUrl','fileSize','mimeType','extension','category','description','createdAt','updatedAt'],
             products: ['id','name','description','price','images','category','stock','tags','showcaseId','createdAt','updatedAt'],
-            websites: ['id','title','url','poster','description','createdAt','updatedAt'],
+            websites: ['id','title','url','poster','logoUrl','description','createdAt','updatedAt'],
           };
           const clean: Record<string, unknown> = {};
           for (const key of allowed[kind] || []) {
@@ -1647,7 +1649,7 @@ export const onRequest = async (context: any) => {
         const source = input && typeof input === 'object' ? input : {};
         const result: Record<string, any> = {};
         for (const key of publicFields) {
-          if (['posts','books','photos','photoFolders','media','products','websites'].includes(key)) result[key] = cleanRecords(source[key], key);
+          if (['posts','books','photos','photoFolders','media','otherFiles','products','websites'].includes(key)) result[key] = cleanRecords(source[key], key);
         }
         const settings = source.systemSettings && typeof source.systemSettings === 'object' ? source.systemSettings : {};
         result.systemSettings = Object.fromEntries(publicSettings.filter(key => settings[key] !== undefined).map(key => [key, settings[key]]));
@@ -1655,12 +1657,12 @@ export const onRequest = async (context: any) => {
         return result;
       };
       const publicUserMedia = async (data: Record<string, any>) => {
-        const merged: Record<string, any[]> = { ...data, books: [...(data.books || [])], photos: [...(data.photos || [])], media: [...(data.media || [])] };
+        const merged: Record<string, any[]> = { ...data, books: [...(data.books || [])], photos: [...(data.photos || [])], media: [...(data.media || [])], otherFiles: [...(data.otherFiles || [])] };
         const rows = await env.DB.prepare('SELECT value FROM fox3_user_media ORDER BY updatedAt DESC LIMIT 1000').all();
         for (const row of rows?.results || []) {
           try {
             const accountData = JSON.parse(String(row.value || '{}'));
-            for (const kind of ['books', 'photos', 'media']) {
+            for (const kind of ['books', 'photos', 'media', 'otherFiles']) {
               if (!Array.isArray(accountData[kind])) continue;
               const ids = new Set(merged[kind].map((item: any) => item.id));
               for (const item of accountData[kind]) if (item?.id && !ids.has(item.id)) { merged[kind].push(item); ids.add(item.id); }
@@ -1762,7 +1764,7 @@ export const onRequest = async (context: any) => {
         try {
           const parsed = JSON.parse(String(row.value || '{}'));
           let changed = false;
-          for (const kind of ['books', 'photos', 'media']) {
+          for (const kind of ['books', 'photos', 'media', 'otherFiles']) {
             if (!Array.isArray(parsed[kind])) continue;
             const kept = [];
             for (const entry of parsed[kind]) {
@@ -1844,9 +1846,9 @@ export const onRequest = async (context: any) => {
 
 
       if (data && typeof data === 'object') {
-        for (const key of ['posts', 'books', 'photos', 'photoFolders', 'media', 'products', 'websites', 'themeMode', 'webDavBackups', 'webDavMeta', 'webDavConfig']) delete data[key];
+        for (const key of ['posts', 'books', 'photos', 'photoFolders', 'media', 'otherFiles', 'products', 'websites', 'themeMode', 'webDavBackups', 'webDavMeta', 'webDavConfig']) delete data[key];
         if (data.systemSettings && typeof data.systemSettings === 'object') {
-          for (const key of ['siteName','headerTagline','shopCategories','themeColor','customPaletteBg','fullBackgroundUrl','avatarUrl','heroIntroImage','heroBadge','heroTitle','heroSubtitle','transparentCards','bottomButtonsEnabled','hideNonBlogForGuests','allowPublicSitesAccess','globalTheme','deviceView','mobileTheme','timezone','fontFamily','customFontName','customFontUrl']) delete data.systemSettings[key];
+          for (const key of ['siteName','headerTagline','shopCategories','themeColor','customPaletteBg','fullBackgroundUrl','avatarUrl','heroIntroImage','heroBadge','heroTitle','heroSubtitle','transparentCards','bottomButtonsEnabled','hideNonBlogForGuests','allowPublicSitesAccess','allowPublicOtherFilesAccess','showSiteLogos','galleryClearPreview','globalTheme','deviceView','mobileTheme','timezone','fontFamily','customFontName','customFontUrl']) delete data.systemSettings[key];
         }
       }
       return new Response(JSON.stringify({
@@ -1863,9 +1865,9 @@ export const onRequest = async (context: any) => {
       try {
         const payload = await request.json();
         // Keep the legacy authenticated/private channel separate from canonical public site content and WebDAV.
-        for (const key of ['posts', 'books', 'photos', 'photoFolders', 'media', 'products', 'websites', 'themeMode', 'webDavBackups', 'webDavMeta', 'webDavConfig']) delete payload[key];
+        for (const key of ['posts', 'books', 'photos', 'photoFolders', 'media', 'otherFiles', 'products', 'websites', 'themeMode', 'webDavBackups', 'webDavMeta', 'webDavConfig']) delete payload[key];
         if (payload.systemSettings && typeof payload.systemSettings === 'object') {
-          for (const key of ['siteName','headerTagline','shopCategories','themeColor','customPaletteBg','fullBackgroundUrl','avatarUrl','heroIntroImage','heroBadge','heroTitle','heroSubtitle','transparentCards','bottomButtonsEnabled','hideNonBlogForGuests','allowPublicSitesAccess','globalTheme','deviceView','mobileTheme','timezone','fontFamily','customFontName','customFontUrl']) delete payload.systemSettings[key];
+          for (const key of ['siteName','headerTagline','shopCategories','themeColor','customPaletteBg','fullBackgroundUrl','avatarUrl','heroIntroImage','heroBadge','heroTitle','heroSubtitle','transparentCards','bottomButtonsEnabled','hideNonBlogForGuests','allowPublicSitesAccess','allowPublicOtherFilesAccess','showSiteLogos','galleryClearPreview','globalTheme','deviceView','mobileTheme','timezone','fontFamily','customFontName','customFontUrl']) delete payload.systemSettings[key];
         }
         const stringified = JSON.stringify(payload);
         let syncedToCloud = false;
@@ -2360,16 +2362,18 @@ export const onRequest = async (context: any) => {
                 if (matchesRef(book.fileUrl)) book.fileUrl = '';
                 if (matchesRef(book.cover)) book.cover = '';
               }
-              data.photos = (data.photos || []).filter((item: any) => !matchesRef(item.url) && !matchesRef(item.thumbnail));
+              data.photos = (data.photos || []).filter((item: any) => !matchesRef(item.url) && !matchesRef(item.thumbnail) && !matchesRef(item.clearThumbnail));
               data.media = (data.media || []).filter((item: any) => !matchesRef(item.src));
               for (const mediaItem of data.media || []) {
                 if (matchesRef(mediaItem.cover)) mediaItem.cover = '';
               }
+              data.otherFiles = (data.otherFiles || []).filter((item: any) => !matchesRef(item.fileUrl));
               for (const product of data.products || []) {
                 if (Array.isArray(product.images)) product.images = product.images.filter((image: string) => !matchesRef(image));
               }
               for (const site of data.websites || []) {
                 if (matchesRef(site.poster)) site.poster = '';
+                if (matchesRef(site.logoUrl)) site.logoUrl = '';
               }
               if (data.systemSettings && typeof data.systemSettings === 'object') {
                 for (const sKey of ['avatarUrl', 'heroIntroImage', 'fullBackgroundUrl', 'customFontUrl']) {
@@ -2396,9 +2400,10 @@ export const onRequest = async (context: any) => {
               const data = JSON.parse(String(row.value || '{}'));
               data.books = (data.books || []).filter((item: any) => !matchesRef(item.fileUrl));
               for (const b of data.books || []) if (matchesRef(b.cover)) b.cover = '';
-              data.photos = (data.photos || []).filter((item: any) => !matchesRef(item.url) && !matchesRef(item.thumbnail));
+              data.photos = (data.photos || []).filter((item: any) => !matchesRef(item.url) && !matchesRef(item.thumbnail) && !matchesRef(item.clearThumbnail));
               data.media = (data.media || []).filter((item: any) => !matchesRef(item.src));
               for (const m of data.media || []) if (matchesRef(m.cover)) m.cover = '';
+              data.otherFiles = (data.otherFiles || []).filter((item: any) => !matchesRef(item.fileUrl));
               const nowUserTs = Date.now();
               await env.DB.prepare('UPDATE fox3_user_media SET value = ?, revision = revision + 1, updatedAt = ? WHERE userId = ?')
                 .bind(JSON.stringify(data), nowUserTs, row.userId).run();
@@ -2550,6 +2555,105 @@ export const onRequest = async (context: any) => {
     }
 
     return new Response('File not found', { status: 404, headers });
+  }
+
+  if (path === '/health' && request.method === 'GET') {
+    return Response.json({ ok: true, status: 'healthy', timestamp: Date.now() }, { headers });
+  }
+
+  // Admin helper: safely fetch a public website favicon/logo with SSRF filtering and size bounds
+  if (path === '/site-logo' && request.method === 'POST') {
+    if (!await hasAdminSession(request, env)) {
+      return Response.json({ success: false, error: '仅管理员可执行网站 Logo 获取' }, { status: 401, headers });
+    }
+    try {
+      const input = await readJsonRequestLimited(request, 16 * 1024);
+      const rawUrl = String(input?.url || '').trim();
+      let targetUrl: URL;
+      try {
+        targetUrl = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+      } catch {
+        return Response.json({ success: false, error: '无效的网站地址' }, { status: 400, headers });
+      }
+      if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+        return Response.json({ success: false, error: '仅支持 http/https 网址' }, { status: 400, headers });
+      }
+      const isPrivateHost = (hostname: string) => {
+        const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true;
+        if (/^127\.|^10\.|^192\.168\.|^0\.|^169\.254\./.test(h)) return true;
+        if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(h)) return true;
+        if (h === '::1' || /^(fc|fd|fe80)/i.test(h)) return true;
+        return false;
+      };
+      if (isPrivateHost(targetUrl.hostname)) {
+        return Response.json({ success: false, error: '禁止请求内网或本地保留地址' }, { status: 403, headers });
+      }
+
+      const fetchWithTimeout = async (resource: string, timeoutMs = 4000, accept = 'text/html,image/*,*/*') => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          return await fetch(resource, {
+            signal: controller.signal,
+            redirect: 'follow',
+            headers: { 'User-Agent': 'Mozilla/5.0 (compatible; fox3-logo-fetcher/1.0)', Accept: accept },
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const candidates: string[] = [];
+      try {
+        const pageRes = await fetchWithTimeout(targetUrl.origin + targetUrl.pathname, 3500, 'text/html,application/xhtml+xml');
+        if (pageRes.ok && /text\/html/i.test(pageRes.headers.get('content-type') || '')) {
+          const html = (await pageRes.text()).slice(0, 180_000);
+          const linkMatches = html.match(/<link\b[^>]*>/gi) || [];
+          for (const tag of linkMatches) {
+            if (!/\brel\s*=\s*["'][^"']*\b(icon|apple-touch-icon)\b/i.test(tag)) continue;
+            const hrefMatch = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag);
+            if (!hrefMatch?.[1]) continue;
+            try {
+              const resolved = new URL(hrefMatch[1], targetUrl.origin);
+              if ((resolved.protocol === 'http:' || resolved.protocol === 'https:') && !isPrivateHost(resolved.hostname)) {
+                candidates.push(resolved.toString());
+              }
+            } catch {}
+          }
+        }
+      } catch {}
+
+      candidates.push(`${targetUrl.origin}/favicon.ico`);
+      candidates.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(targetUrl.hostname)}.ico`);
+      candidates.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(targetUrl.hostname)}&sz=64`);
+
+      const uniqueCandidates = Array.from(new Set(candidates));
+      for (const candidate of uniqueCandidates) {
+        try {
+          const parsedCand = new URL(candidate);
+          if (isPrivateHost(parsedCand.hostname)) continue;
+          const res = await fetchWithTimeout(candidate, 4000, 'image/*,*/*');
+          if (!res.ok) continue;
+          const ct = String(res.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('svg')) continue;
+          const buf = new Uint8Array(await res.arrayBuffer());
+          if (buf.byteLength < 32 || buf.byteLength > 256 * 1024) continue;
+          const inferredType = ct.startsWith('image/') ? ct.split(';')[0] : 'image/x-icon';
+          return Response.json({
+            success: true,
+            iconUrl: candidate,
+            contentType: inferredType,
+            base64: uint8ArrayToBase64(buf),
+            bytes: buf.byteLength,
+          }, { headers });
+        } catch {}
+      }
+
+      return Response.json({ success: false, error: '未能从目标站点获取到可用的图标文件，请检查网址是否可公网访问' }, { status: 404, headers });
+    } catch (error: any) {
+      return Response.json({ success: false, error: error?.message || '网站 Logo 获取失败' }, { status: 500, headers });
+    }
   }
 
   // D1 Database status & health indicator (secure - no raw SQL execution)
