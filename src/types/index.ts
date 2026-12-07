@@ -238,6 +238,33 @@ export interface StorageConfig {
   kvToken?: string;
 }
 
+export type ExternalDbProviderType =
+  | 'supabase'
+  | 'neon'
+  | 'planetscale'
+  | 'tidb_serverless'
+  | 'turso'
+  | 'cloudflare_d1';
+
+export type ExternalBucketProviderType =
+  | 'r2_s3'
+  | 'backblaze_b2'
+  | 'supabase_s3'
+  | 'cos'
+  | 'oss'
+  | 's3';
+
+export interface ExternalConnectorProbeState {
+  configured: boolean;
+  enabled: boolean;
+  ok: boolean;
+  provider: string | null;
+  latencyMs?: number;
+  httpStatus?: number;
+  message: string;
+  checkedAt?: number;
+}
+
 export type GlobalThemeMode =
   | 'modern'
   | 'win98'

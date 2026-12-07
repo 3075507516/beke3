@@ -36,6 +36,7 @@ import { GlobalThemeMode } from '../../types';
 import { translateInline } from '../../utils/i18n';
 import { SiteOwnerChat } from '../guide/SiteOwnerChat';
 import { getAdminSessionToken } from '../../utils/adminSession';
+import { ExternalInfraSection } from './ExternalInfraSection';
 
 const FONT_SCALE_OPTIONS: Array<{ id: 'sm' | 'md' | 'lg' | 'xl'; label: string; px: string; desc: string }> = [
   { id: 'sm', label: '小号', px: '14px', desc: '高信息密度排版' },
@@ -144,6 +145,7 @@ export const SettingsSection: React.FC = () => {
       themeCenter: true,
       privacy: true,
       storage: true,
+      externalInfra: true,
       password: true,
       ownerChat: true,
       calendar: true,
@@ -154,6 +156,7 @@ export const SettingsSection: React.FC = () => {
     return {
       ...saved,
       privacy: saved.privacy ?? saved.privacyUsers ?? true,
+      externalInfra: saved.externalInfra ?? true,
       ownerChat: saved.ownerChat ?? true,
       calendar: saved.calendar ?? true,
       translate: saved.translate ?? true,
@@ -1072,7 +1075,7 @@ export const SettingsSection: React.FC = () => {
                 </h4>
                 <button
                   type="button"
-                  onClick={() => refreshChannelStatus()}
+                  onClick={() => refreshChannelStatus({ probeExternal: true })}
                   className="flex items-center gap-1 text-[11px] text-sky-600 dark:text-sky-400 hover:underline"
                 >
                   <RotateCw className="w-3 h-3" />
@@ -1247,6 +1250,12 @@ export const SettingsSection: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* SECTION 4: 外站免费数据库与存储桶一键接入中心 (可打开和收拢，带真实状态灯) */}
+      <ExternalInfraSection
+        open={!collapsedSections.externalInfra}
+        onToggle={() => toggleSection('externalInfra')}
+      />
 
       {/* SECTION 5: 站内密码修改与管理员唯一性保护 */}
       <div className={`rounded-3xl border shadow-sm overflow-hidden transition-all duration-300 ${

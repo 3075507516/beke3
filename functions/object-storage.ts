@@ -9,6 +9,13 @@ export interface ExternalObjectStoreConfig {
   endpoint?: string;
 }
 
+export interface ExternalObjectProbeResult {
+  ok: boolean;
+  httpStatus: number;
+  latencyMs: number;
+  message: string;
+}
+
 const enc = new TextEncoder();
 const hex = (bytes: ArrayBuffer | Uint8Array): string =>
   Array.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -28,18 +35,50 @@ function isoDates(now = new Date()): { timestamp: string; date: string } {
   return { timestamp, date: timestamp.slice(0, 8) };
 }
 
+function rfc3986Encode(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 function encodeObjectKey(key: string): string {
-  return key.split('/').map(part => encodeURIComponent(part).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
+  return key.split('/').map(part => rfc3986Encode(part)).join('/');
+}
+
+function buildCanonicalQueryString(url: URL): string {
+  const entries: Array<[string, string]> = [];
+  url.searchParams.forEach((val, key) => {
+    entries.push([rfc3986Encode(key), rfc3986Encode(val)]);
+  });
+  entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  return entries.map(([k, v]) => `${k}=${v}`).join('&');
+}
+
+export function isBlockedPrivateHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '').trim();
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (/^127\.|^10\.|^192\.168\.|^0\.|^169\.254\./.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(h)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(h)) return true;
+  if (h === '::1' || h === '::' || /^(fc|fd|fe80|::ffff:127\.|::ffff:10\.|::ffff:192\.168\.|::ffff:169\.254\.)/i.test(h)) return true;
+  return false;
+}
+
+export function parseSafeExternalHttpsUrl(raw: string): URL | null {
+  try {
+    const parsed = new URL(String(raw || '').trim());
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+    if (isBlockedPrivateHost(parsed.hostname)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 export function getExternalObjectStoreConfig(env: any): ExternalObjectStoreConfig | null {
   const requested = String(env.OBJECT_STORAGE_PROVIDER || '').trim().toLowerCase();
   if (requested === 's3' || (!requested && Boolean(env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY && env.S3_BUCKET && env.S3_REGION && env.S3_ENDPOINT))) {
-    let endpoint = '';
-    try {
-      const parsed = new URL(String(env.S3_ENDPOINT || '').trim());
-      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.search && !parsed.hash) endpoint = parsed.toString().replace(/\/$/, '');
-    } catch {}
+    const parsed = parseSafeExternalHttpsUrl(String(env.S3_ENDPOINT || '').trim());
+    const endpoint = parsed ? parsed.toString().replace(/\/$/, '') : '';
     const config = {
       provider: 's3' as const,
       bucket: String(env.S3_BUCKET || '').trim(),
@@ -101,6 +140,7 @@ async function signedHeaders(
   const headers = new Headers();
   if (contentType) headers.set('Content-Type', contentType);
   const host = url.host.toLowerCase();
+  const canonicalQuery = buildCanonicalQueryString(url);
 
   if (config.provider === 'cos' || config.provider === 's3') {
     headers.set('x-amz-date', timestamp);
@@ -112,7 +152,7 @@ async function signedHeaders(
     headers.forEach((value, name) => { all[name.toLowerCase()] = value.trim().replace(/\s+/g, ' '); });
     const signedNames = Object.keys(all).sort();
     const canonicalHeaders = signedNames.map(name => `${name}:${all[name]}\n`).join('');
-    const canonicalRequest = `${method}\n${url.pathname}\n\n${canonicalHeaders}\n${signedNames.join(';')}\nUNSIGNED-PAYLOAD`;
+    const canonicalRequest = `${method}\n${url.pathname}\n${canonicalQuery}\n${canonicalHeaders}\n${signedNames.join(';')}\nUNSIGNED-PAYLOAD`;
     const scope = `${date}/${config.region}/s3/aws4_request`;
     const stringToSign = `AWS4-HMAC-SHA256\n${timestamp}\n${scope}\n${await sha256(canonicalRequest)}`;
     const dateKey = await hmac(enc.encode(`AWS4${config.secretAccessKey}`), date);
@@ -124,7 +164,7 @@ async function signedHeaders(
     return headers;
   }
 
-  // Alibaba OSS Signature Version 4 is similar to, but not identical to, AWS SigV4.
+  // Alibaba OSS Signature Version 4
   headers.set('x-oss-date', timestamp);
   headers.set('x-oss-content-sha256', 'UNSIGNED-PAYLOAD');
   if (originalName) headers.set('x-oss-meta-original-name', encodeURIComponent(originalName));
@@ -133,7 +173,7 @@ async function signedHeaders(
   headers.forEach((value, name) => { canonicalHeaders[name.toLowerCase()] = value.trim().replace(/\s+/g, ' '); });
   const canonicalHeaderText = Object.keys(canonicalHeaders).sort().map(name => `${name}:${canonicalHeaders[name]}\n`).join('');
   const additionalHeaders = '';
-  const canonicalRequest = `${method}\n${url.pathname}\n\n${canonicalHeaderText}\n${additionalHeaders}\nUNSIGNED-PAYLOAD`;
+  const canonicalRequest = `${method}\n${url.pathname}\n${canonicalQuery}\n${canonicalHeaderText}\n${additionalHeaders}\nUNSIGNED-PAYLOAD`;
   const scope = `${date}/${signingRegion}/oss/aliyun_v4_request`;
   const stringToSign = `OSS4-HMAC-SHA256\n${timestamp}\n${scope}\n${await sha256(canonicalRequest)}`;
   const dateKey = await hmac(enc.encode(`aliyun_v4${config.secretAccessKey}`), date);
@@ -182,9 +222,48 @@ export async function deleteExternalObject(config: ExternalObjectStoreConfig, ke
   throw new Error(`${config.provider.toUpperCase()} DELETE failed (${response.status}): ${detail}`);
 }
 
+export async function probeExternalObjectStoreDetailed(config: ExternalObjectStoreConfig): Promise<ExternalObjectProbeResult> {
+  const startedAt = Date.now();
+  try {
+    const listUrl = objectUrl(config, '');
+    if (config.provider === 'oss') {
+      listUrl.searchParams.set('max-keys', '1');
+    } else {
+      listUrl.searchParams.set('list-type', '2');
+      listUrl.searchParams.set('max-keys', '1');
+    }
+    const listHeaders = await signedHeaders(config, listUrl, 'GET');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      let response = await fetch(listUrl, { method: 'GET', headers: listHeaders, redirect: 'manual', signal: controller.signal });
+      if (response.status === 405 || response.status === 501) {
+        const headUrl = objectUrl(config, '');
+        const headHeaders = await signedHeaders(config, headUrl, 'HEAD');
+        response = await fetch(headUrl, { method: 'HEAD', headers: headHeaders, redirect: 'manual', signal: controller.signal });
+      }
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      if (response.ok) {
+        return { ok: true, httpStatus: response.status, latencyMs, message: `存储桶真实列表探测通过 (HTTP ${response.status} · ${latencyMs}ms)` };
+      }
+      if (response.status === 403) {
+        return { ok: false, httpStatus: 403, latencyMs, message: `鉴权失败 HTTP 403：请核对 AccessKey/SecretKey 或 Bucket 读写权限` };
+      }
+      if (response.status === 404) {
+        return { ok: false, httpStatus: 404, latencyMs, message: `Bucket 不存在或 Endpoint/Region 填写有误 (HTTP 404)` };
+      }
+      return { ok: false, httpStatus: response.status, latencyMs, message: `存储桶探测返回 HTTP ${response.status}` };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (error: any) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const msg = error?.name === 'AbortError' ? '连接超时 (>7s)，请检查 Endpoint 地址与网络可达性' : String(error?.message || error || '连接异常').slice(0, 140);
+    return { ok: false, httpStatus: 0, latencyMs, message: msg };
+  }
+}
+
 export async function probeExternalObjectStore(config: ExternalObjectStoreConfig): Promise<boolean> {
-  const url = objectUrl(config, '');
-  const headers = await signedHeaders(config, url, 'HEAD');
-  const response = await fetch(url, { method: 'HEAD', headers, redirect: 'manual' });
-  return response.ok;
+  const result = await probeExternalObjectStoreDetailed(config);
+  return result.ok;
 }

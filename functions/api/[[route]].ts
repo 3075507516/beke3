@@ -1,6 +1,18 @@
 import { createVerificationCode, dispatchEmail, escapeHtml, normalizeEmail, probeResendConnection, type MailProvider, type OutboundMailSettings } from '../mail';
 import { fetchImapMessages, testImapConnection, type ImapSettings } from '../imap';
-import { getExternalObjectStoreConfig, getExternalObject, putExternalObject, deleteExternalObject, probeExternalObjectStore } from '../object-storage';
+import { getExternalObjectStoreConfig, getExternalObject, putExternalObject, deleteExternalObject, probeExternalObjectStore, probeExternalObjectStoreDetailed, type ExternalObjectStoreConfig } from '../object-storage';
+import {
+  connectorToObjectStoreConfig,
+  DEFAULT_CONNECTORS,
+  loadStoredConnectors,
+  mergeConnectorPatch,
+  probeExternalBucket,
+  probeExternalDatabase,
+  redactConnectorsForClient,
+  saveStoredConnectors,
+  validateConnectorsInput,
+  type ConnectorProbeState,
+} from '../external-connectors';
 import { handleWebDavAction } from '../webdav';
 import { handleCommerceRequest } from '../commerce';
 
@@ -660,7 +672,7 @@ async function purgeStorageKeyFromBackends(
     }
   }
 
-  const external = getExternalObjectStoreConfig(env);
+  const { config: external } = await resolveActiveExternalObjectStore(env);
   if (external) {
     try {
       await deleteExternalObject(external, key);
@@ -708,6 +720,31 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...chunk);
   }
   return btoa(binary);
+}
+
+async function resolveActiveExternalObjectStore(env: any): Promise<{
+  config: ExternalObjectStoreConfig | null;
+  preferExternal: boolean;
+  source: 'admin_panel' | 'env' | 'none';
+}> {
+  try {
+    const connectors = await loadStoredConnectors(env);
+    if (connectors?.bucket?.enabled) {
+      const panelConfig = connectorToObjectStoreConfig(connectors.bucket);
+      if (panelConfig) {
+        return {
+          config: panelConfig,
+          preferExternal: Boolean(connectors.bucket.preferExternal),
+          source: 'admin_panel',
+        };
+      }
+    }
+  } catch {}
+  const envConfig = getExternalObjectStoreConfig(env);
+  if (envConfig) {
+    return { config: envConfig, preferExternal: false, source: 'env' };
+  }
+  return { config: null, preferExternal: false, source: 'none' };
 }
 
 export const onRequest = async (context: any) => {
@@ -1441,14 +1478,61 @@ export const onRequest = async (context: any) => {
     }
 
     const adminAuthorized = await hasAdminSession(request, env);
-    if (externalObjectStore && adminAuthorized) {
+    let externalDbStatus: ConnectorProbeState | null = null;
+    let externalBucketStatus: ConnectorProbeState | null = null;
+    let activeObjectStoreProvider: string | null = externalObjectStore?.provider || null;
+
+    if (adminAuthorized) {
+      const forceProbe = url.searchParams.get('probeExternal') === '1';
       try {
-        externalObjectStorageHealthy = await probeExternalObjectStore(externalObjectStore);
-      } catch {
-        externalObjectStorageHealthy = false;
+        const stored = await loadStoredConnectors(env);
+        if (stored.db?.enabled) {
+          if (forceProbe || !stored.lastStatus?.db) {
+            externalDbStatus = await probeExternalDatabase(stored.db, env);
+          } else {
+            externalDbStatus = stored.lastStatus.db;
+          }
+        }
+        if (stored.bucket?.enabled) {
+          activeObjectStoreProvider = stored.bucket.provider;
+          if (forceProbe || !stored.lastStatus?.bucket) {
+            externalBucketStatus = await probeExternalBucket(stored.bucket);
+          } else {
+            externalBucketStatus = stored.lastStatus.bucket;
+          }
+          externalObjectStorageHealthy = Boolean(externalBucketStatus?.ok);
+        }
+        if (forceProbe && (stored.db?.enabled || stored.bucket?.enabled)) {
+          await saveStoredConnectors(env, {
+            ...stored,
+            lastStatus: {
+              db: externalDbStatus || stored.lastStatus?.db,
+              bucket: externalBucketStatus || stored.lastStatus?.bucket,
+            },
+          }).catch(() => {});
+        }
+      } catch {}
+
+      if (!externalBucketStatus && externalObjectStore) {
+        try {
+          const detailed = await probeExternalObjectStoreDetailed(externalObjectStore);
+          externalObjectStorageHealthy = detailed.ok;
+          externalBucketStatus = {
+            configured: true,
+            enabled: true,
+            ok: detailed.ok,
+            provider: externalObjectStore.provider,
+            latencyMs: detailed.latencyMs,
+            httpStatus: detailed.httpStatus,
+            message: detailed.message,
+            checkedAt: Date.now(),
+          };
+        } catch {
+          externalObjectStorageHealthy = false;
+        }
       }
     }
-    const channelOnline = d1Healthy || r2Healthy || kvHealthy || externalObjectStorageHealthy;
+    const channelOnline = d1Healthy || r2Healthy || kvHealthy || externalObjectStorageHealthy || Boolean(externalDbStatus?.ok);
 
     return new Response(JSON.stringify({
       success: true,
@@ -1460,7 +1544,8 @@ export const onRequest = async (context: any) => {
         r2: r2Healthy,
         kv: kvHealthy,
         objectStorage: externalObjectStorageHealthy,
-        objectStorageProvider: externalObjectStore?.provider || null,
+        objectStorageProvider: activeObjectStoreProvider,
+        ...(adminAuthorized ? { externalDb: externalDbStatus, externalBucket: externalBucketStatus } : {}),
       },
       bindingDetected: {
         d1: isD1Binding(env.DB),
@@ -1475,6 +1560,151 @@ export const onRequest = async (context: any) => {
     }), {
       headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' }
     });
+  }
+
+  // Admin-only External Database & Free Object Storage Bucket Connectors (encrypted in D1/KV)
+  if (path === '/admin/external-connectors' || path === '/admin/external-connectors/probe') {
+    if (!await hasAdminSession(request, env)) {
+      return Response.json({ success: false, error: '仅管理员会话可查看或修改外站数据库与存储桶连接配置' }, { status: 401, headers });
+    }
+
+    const readNativeSnapshot = async () => {
+      let d1Ok = false;
+      let r2Ok = false;
+      let kvOk = false;
+      if (env.DB) { try { await env.DB.prepare('SELECT 1').first(); d1Ok = true; } catch {} }
+      if (env.R2_BUCKET) { try { await env.R2_BUCKET.list({ limit: 1 }); r2Ok = true; } catch {} }
+      if (env.KV) { try { await env.KV.get('__fox3_probe__'); kvOk = true; } catch {} }
+      const envStore = getExternalObjectStoreConfig(env);
+      return { d1: d1Ok, r2: r2Ok, kv: kvOk, envObjectStorageProvider: envStore?.provider || null };
+    };
+
+    if (path === '/admin/external-connectors/probe' && request.method === 'POST') {
+      try {
+        const body = await readJsonRequestLimited(request, 16 * 1024).catch(() => ({}));
+        const target = body?.target === 'db' || body?.target === 'bucket' ? body.target : 'all';
+        const stored = await loadStoredConnectors(env);
+        const dbProbe = (target === 'all' || target === 'db')
+          ? await probeExternalDatabase(stored.db, env)
+          : (stored.lastStatus?.db || await probeExternalDatabase(stored.db, env));
+        let bucketProbe = (target === 'all' || target === 'bucket')
+          ? await probeExternalBucket(stored.bucket)
+          : (stored.lastStatus?.bucket || await probeExternalBucket(stored.bucket));
+        if (!stored.bucket?.enabled) {
+          const envStore = getExternalObjectStoreConfig(env);
+          if (envStore && (target === 'all' || target === 'bucket')) {
+            const d = await probeExternalObjectStoreDetailed(envStore);
+            bucketProbe = {
+              configured: true,
+              enabled: true,
+              ok: d.ok,
+              provider: envStore.provider,
+              latencyMs: d.latencyMs,
+              httpStatus: d.httpStatus,
+              message: `环境变量 ${envStore.provider.toUpperCase()}：${d.message}`,
+              checkedAt: Date.now(),
+            };
+          }
+        }
+        const updated = {
+          ...stored,
+          lastStatus: { db: dbProbe, bucket: bucketProbe },
+        };
+        if (env.DB || env.KV) {
+          await saveStoredConnectors(env, updated).catch(() => {});
+        }
+        return Response.json({
+          success: true,
+          probe: { db: dbProbe, bucket: bucketProbe },
+          connectors: redactConnectorsForClient(updated),
+          nativeStatus: await readNativeSnapshot(),
+        }, { headers: { ...Object.fromEntries(headers.entries()), 'Cache-Control': 'no-store' } });
+      } catch (error: any) {
+        return Response.json({ success: false, error: error?.message || '外站连接实时探测失败' }, { status: 500, headers });
+      }
+    }
+
+    if (path === '/admin/external-connectors' && request.method === 'GET') {
+      try {
+        let stored = await loadStoredConnectors(env);
+        if (url.searchParams.get('probe') === '1') {
+          const dbProbe = await probeExternalDatabase(stored.db, env);
+          const bucketProbe = await probeExternalBucket(stored.bucket);
+          stored = { ...stored, lastStatus: { db: dbProbe, bucket: bucketProbe } };
+          if (env.DB || env.KV) {
+            await saveStoredConnectors(env, stored).catch(() => {});
+          }
+        }
+        return Response.json({
+          success: true,
+          connectors: redactConnectorsForClient(stored),
+          nativeStatus: await readNativeSnapshot(),
+        }, { headers: { ...Object.fromEntries(headers.entries()), 'Cache-Control': 'no-store' } });
+      } catch (error: any) {
+        return Response.json({ success: false, error: error?.message || '读取外站接入配置失败' }, { status: 500, headers });
+      }
+    }
+
+    if (path === '/admin/external-connectors' && request.method === 'POST') {
+      try {
+        const body = await readJsonRequestLimited(request, 128 * 1024);
+        const existing = await loadStoredConnectors(env);
+        const merged = mergeConnectorPatch(existing, body);
+        const validationError = validateConnectorsInput(merged);
+        if (validationError) {
+          return Response.json({ success: false, error: validationError }, { status: 400, headers });
+        }
+        const savedTarget = await saveStoredConnectors(env, merged);
+        const [dbProbe, bucketProbe] = await Promise.all([
+          probeExternalDatabase(merged.db, env),
+          probeExternalBucket(merged.bucket),
+        ]);
+        const withStatus = {
+          ...merged,
+          lastStatus: { db: dbProbe, bucket: bucketProbe },
+        };
+        await saveStoredConnectors(env, withStatus);
+        return Response.json({
+          success: true,
+          savedTarget,
+          probe: { db: dbProbe, bucket: bucketProbe },
+          connectors: redactConnectorsForClient(withStatus),
+          nativeStatus: await readNativeSnapshot(),
+        }, { headers: { ...Object.fromEntries(headers.entries()), 'Cache-Control': 'no-store' } });
+      } catch (error: any) {
+        const isPayload = error?.code === 'PAYLOAD_TOO_LARGE' || error?.code === 'INVALID_JSON';
+        return Response.json(
+          { success: false, error: error?.message || '保存外站接入配置失败' },
+          { status: isPayload ? 400 : 500, headers },
+        );
+      }
+    }
+
+    if (path === '/admin/external-connectors' && request.method === 'DELETE') {
+      try {
+        const target = url.searchParams.get('target') || 'all';
+        const existing = await loadStoredConnectors(env);
+        const next = {
+          ...existing,
+          ...(target === 'db' || target === 'all' ? { db: { ...DEFAULT_CONNECTORS.db } } : {}),
+          ...(target === 'bucket' || target === 'all' ? { bucket: { ...DEFAULT_CONNECTORS.bucket } } : {}),
+          lastStatus: {
+            db: target === 'db' || target === 'all' ? undefined : existing.lastStatus?.db,
+            bucket: target === 'bucket' || target === 'all' ? undefined : existing.lastStatus?.bucket,
+          },
+        };
+        await saveStoredConnectors(env, next);
+        return Response.json({
+          success: true,
+          connectors: redactConnectorsForClient(next),
+          nativeStatus: await readNativeSnapshot(),
+        }, { headers });
+      } catch (error: any) {
+        return Response.json({ success: false, error: error?.message || '清除外站接入配置失败' }, { status: 500, headers });
+      }
+    }
+
+    return Response.json({ success: false, error: 'Method not allowed' }, { status: 405, headers });
   }
 
   // Registered users store only their own media metadata in a separate D1 row.
@@ -1989,7 +2219,7 @@ export const onRequest = async (context: any) => {
       const canUseKvFallback = file.size <= 18 * 1024 * 1024 && Boolean(env.KV);
       const canUseMemoryFallback = file.size <= 4 * 1024 * 1024;
       const primaryBucket = env.R2_BUCKET || env.R2 || env.BUCKET;
-      const externalObjectStore = getExternalObjectStoreConfig(env);
+      const { config: externalObjectStore, preferExternal } = await resolveActiveExternalObjectStore(env);
       if (!primaryBucket && !externalObjectStore && !canUseD1Fallback && !canUseKvFallback && !canUseMemoryFallback) {
         return new Response(JSON.stringify({ success: false, error: '该文件大小需绑定 Cloudflare R2 或配置服务端 COS/OSS/S3-compatible 存储；D1/KV/内存回退无法安全保存此文件' }), { status: 503, headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' } });
       }
@@ -2002,8 +2232,18 @@ export const onRequest = async (context: any) => {
       const ownerId = uploadIsAdmin ? 'admin' : (uploadUser?.id || 'public');
       let storedTarget = 'none';
 
+      // If admin explicitly prefers the configured external bucket, try external store first.
+      if (preferExternal && externalObjectStore) {
+        try {
+          await putExternalObject(externalObjectStore, key, file.stream(), contentType, file.name);
+          storedTarget = externalObjectStore.provider;
+        } catch (externalErr) {
+          console.warn(`[fox3] Preferred ${externalObjectStore.provider.toUpperCase()} upload failed; falling back:`, externalErr);
+        }
+      }
+
       // 1. Primary: Cloudflare R2 Storage
-      if (primaryBucket) {
+      if (storedTarget === 'none' && primaryBucket) {
         try {
           await primaryBucket.put(key, file.stream(), {
             httpMetadata: {
@@ -2022,7 +2262,7 @@ export const onRequest = async (context: any) => {
         }
       }
 
-      // 2. Secondary object storage: Tencent COS / Alibaba OSS via server-side credentials.
+      // 2. Secondary object storage: External S3 / R2 / B2 / COS / OSS via saved config or env secrets.
       if (storedTarget === 'none' && externalObjectStore) {
         try {
           await putExternalObject(externalObjectStore, key, file.stream(), contentType, file.name);
@@ -2447,6 +2687,28 @@ export const onRequest = async (context: any) => {
 
     // 1. Try fetch from R2
     const readBucket = env.R2_BUCKET || env.R2 || env.BUCKET;
+    const { config: externalObjectStore, preferExternal } = await resolveActiveExternalObjectStore(env);
+
+    // Try external object store first if preferExternal is enabled
+    if (preferExternal && externalObjectStore) {
+      try {
+        const object = await getExternalObject(externalObjectStore, key);
+        if (object) {
+          const responseHeaders = new Headers(headers);
+          applyFileSafetyHeaders(responseHeaders);
+          responseHeaders.set('Content-Type', object.headers.get('content-type') || 'application/octet-stream');
+          responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+          const originalName = object.headers.get('x-amz-meta-original-name') || object.headers.get('x-oss-meta-original-name') || key;
+          if (isDownload) {
+            responseHeaders.set('Content-Disposition', buildContentDisposition(originalName));
+          }
+          return new Response(object.body, { headers: responseHeaders });
+        }
+      } catch (e) {
+        console.warn(`[fox3] Preferred ${externalObjectStore.provider.toUpperCase()} read failed; falling back:`, e);
+      }
+    }
+
     if (readBucket) {
       try {
         const object = await readBucket.get(key);
@@ -2466,9 +2728,8 @@ export const onRequest = async (context: any) => {
       } catch (e) {}
     }
 
-    // 2. Read from the configured COS/OSS object provider when available.
-    const externalObjectStore = getExternalObjectStoreConfig(env);
-    if (externalObjectStore) {
+    // 2. Read from the configured external object provider when available.
+    if (!preferExternal && externalObjectStore) {
       try {
         const object = await getExternalObject(externalObjectStore, key);
         if (object) {

@@ -215,8 +215,16 @@ interface AppContextType {
 
   // Real backend channel connectivity check
   channelConnected: boolean;
-  cloudServicesStatus: { d1: boolean; r2: boolean; kv: boolean; objectStorage: boolean; objectStorageProvider: string | null };
-  refreshChannelStatus: () => Promise<boolean>;
+  cloudServicesStatus: {
+    d1: boolean;
+    r2: boolean;
+    kv: boolean;
+    objectStorage: boolean;
+    objectStorageProvider: string | null;
+    externalDb?: import('../types').ExternalConnectorProbeState | null;
+    externalBucket?: import('../types').ExternalConnectorProbeState | null;
+  };
+  refreshChannelStatus: (options?: { probeExternal?: boolean }) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -770,20 +778,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [channelConnected, setChannelConnected] = useState<boolean>(false);
-  const [cloudServicesStatus, setCloudServicesStatus] = useState<{ d1: boolean; r2: boolean; kv: boolean; objectStorage: boolean; objectStorageProvider: string | null }>({
+  const [cloudServicesStatus, setCloudServicesStatus] = useState<{
+    d1: boolean;
+    r2: boolean;
+    kv: boolean;
+    objectStorage: boolean;
+    objectStorageProvider: string | null;
+    externalDb?: import('../types').ExternalConnectorProbeState | null;
+    externalBucket?: import('../types').ExternalConnectorProbeState | null;
+  }>({
     d1: false,
     r2: false,
     kv: false,
     objectStorage: false,
     objectStorageProvider: null,
+    externalDb: null,
+    externalBucket: null,
   });
 
-  const refreshChannelStatus = useCallback(async (): Promise<boolean> => {
+  const refreshChannelStatus = useCallback(async (options?: { probeExternal?: boolean }): Promise<boolean> => {
     try {
       const statusHeaders: Record<string, string> = { Accept: 'application/json' };
       const adminToken = getAdminSessionToken();
       if (adminToken) statusHeaders.Authorization = `Bearer ${adminToken}`;
-      const res = await fetch('/api/status', { method: 'GET', headers: statusHeaders });
+      const query = options?.probeExternal && adminToken ? '?probeExternal=1' : '';
+      const res = await fetch(`/api/status${query}`, { method: 'GET', headers: statusHeaders, cache: 'no-store' });
       const contentType = res.headers.get('content-type') || '';
       // Only treat as connected if response is real JSON and channelOnline is true
       if (res.ok && contentType.includes('application/json')) {
@@ -797,18 +816,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             kv: Boolean(data.cloudServices.kv),
             objectStorage: Boolean(data.cloudServices.objectStorage),
             objectStorageProvider: typeof data.cloudServices.objectStorageProvider === 'string' ? data.cloudServices.objectStorageProvider : null,
+            externalDb: data.cloudServices.externalDb || null,
+            externalBucket: data.cloudServices.externalBucket || null,
           });
         } else {
-          setCloudServicesStatus({ d1: false, r2: false, kv: false, objectStorage: false, objectStorageProvider: null });
+          setCloudServicesStatus({ d1: false, r2: false, kv: false, objectStorage: false, objectStorageProvider: null, externalDb: null, externalBucket: null });
         }
         return isOk;
       }
       setChannelConnected(false);
-      setCloudServicesStatus({ d1: false, r2: false, kv: false, objectStorage: false, objectStorageProvider: null });
+      setCloudServicesStatus({ d1: false, r2: false, kv: false, objectStorage: false, objectStorageProvider: null, externalDb: null, externalBucket: null });
       return false;
     } catch {
       setChannelConnected(false);
-      setCloudServicesStatus({ d1: false, r2: false, kv: false, objectStorage: false, objectStorageProvider: null });
+      setCloudServicesStatus({ d1: false, r2: false, kv: false, objectStorage: false, objectStorageProvider: null, externalDb: null, externalBucket: null });
       return false;
     }
   }, []);
@@ -819,7 +840,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const onOnline = () => { void refreshChannelStatus(); };
     const onOffline = () => {
       setChannelConnected(false);
-      setCloudServicesStatus({ d1: false, r2: false, kv: false, objectStorage: false, objectStorageProvider: null });
+      setCloudServicesStatus({ d1: false, r2: false, kv: false, objectStorage: false, objectStorageProvider: null, externalDb: null, externalBucket: null });
     };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('online', onOnline);
