@@ -40,6 +40,21 @@ export function getNodeMailRuntime(): NodeMailRuntime | null {
   return null;
 }
 
+export interface CloudflareSocketsRuntime {
+  connect: (
+    address: { hostname: string; port: number },
+    options?: { secureTransport?: 'off' | 'on' | 'starttls'; allowHalfOpen?: boolean },
+  ) => any;
+}
+
+export function getCloudflareSocketsRuntime(): CloudflareSocketsRuntime | null {
+  const bridge = (globalThis as any).__FOX3_CF_SOCKETS__;
+  if (bridge && typeof bridge.connect === 'function') {
+    return bridge as CloudflareSocketsRuntime;
+  }
+  return null;
+}
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: false });
 
@@ -368,8 +383,11 @@ async function openSmtpChannel(host: string, port: number, security: SmtpSecurit
     return new NodeSmtpChannel(plainSocket, nodeMail.tls);
   }
 
-  const socketsMod = await import('cloudflare:sockets');
-  const socket = socketsMod.connect(
+  const cfSockets = getCloudflareSocketsRuntime();
+  if (!cfSockets) {
+    throw new Error('当前运行环境不支持原始 TCP/SMTP Socket 连接，请改用 Resend / Brevo / SendGrid / SendCloud 等 HTTP API 发信，或部署在 Cloudflare Pages / Node 全栈服务器。');
+  }
+  const socket = cfSockets.connect(
     { hostname: host, port },
     { secureTransport: security === 'ssl' ? 'on' : 'starttls' },
   );

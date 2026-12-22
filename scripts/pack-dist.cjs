@@ -13,10 +13,14 @@ const routesOutPath = path.join(distPath, '_routes.json');
 
 async function buildPagesWorker() {
   const workerEntry = `
+import { connect as cfSocketConnect } from 'cloudflare:sockets';
 import { onRequest } from './functions/api/[[route]].ts';
+
+(globalThis as any).__FOX3_CF_SOCKETS__ = { connect: cfSocketConnect };
 
 export default {
   async fetch(request, env, ctx) {
+    (globalThis as any).__FOX3_CF_SOCKETS__ = { connect: cfSocketConnect };
     const url = new URL(request.url);
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       return onRequest({

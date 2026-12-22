@@ -1,8 +1,7 @@
 {
-  "name": "fox3",
   "entry": "./esa-entry.ts",
   "installCommand": "npm install",
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build:web",
   "assets": {
     "directory": "./dist",
     "notFoundStrategy": "singlePageApplication"

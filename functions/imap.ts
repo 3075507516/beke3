@@ -1,4 +1,4 @@
-import { assertPublicMailHost, getNodeMailRuntime } from './mail';
+import { assertPublicMailHost, getCloudflareSocketsRuntime, getNodeMailRuntime } from './mail';
 
 export interface ImapSettings {
   host: string;
@@ -457,8 +457,11 @@ async function openImapClient(settings: ImapSettings): Promise<ImapClient> {
     });
     transport = new NodeImapTransport(socket);
   } else {
-    const socketsMod = await import('cloudflare:sockets');
-    const socket = socketsMod.connect(
+    const cfSockets = getCloudflareSocketsRuntime();
+    if (!cfSockets) {
+      throw new Error('当前运行环境不支持原始 TCP/IMAP Socket 连接，请改用 Resend Webhook 收信、配置 IMAP_BRIDGE_URL，或部署在 Cloudflare Pages / Node 全栈服务器。');
+    }
+    const socket = cfSockets.connect(
       { hostname: validatedHost, port },
       { secureTransport: useTls ? 'on' : 'off' },
     );
