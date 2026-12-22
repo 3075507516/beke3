@@ -416,7 +416,7 @@ export const SettingsSection: React.FC = () => {
     e.preventDefault();
     const isLocalDevelopment = ['localhost', '127.0.0.1'].includes(window.location.hostname);
     if (!isLocalDevelopment) {
-      setPasswordMsg('生产管理员自行选择至少 6 个字符的登录密码（可为数字或任意字符），仅在 Cloudflare Pages → Settings → Variables and Secrets 设置 ADMIN_PASSWORD 后重新部署。本页不能修改部署 Secret；ADMIN_SESSION_SECRET 是独立且至少 32 字符的会话密钥。');
+      setPasswordMsg('生产管理员自行选择至少 6 个字符的登录密码（可为数字或任意字符），仅在 Cloudflare Pages → Settings → Variables and Secrets 设置 ADMIN_PASSWORD 后重新部署即可登录。ADMIN_SESSION_SECRET 仅作为可选的独立 HMAC 会话签名密钥，不是必选项。');
       return;
     }
     if (!newPassword || newPassword !== confirmPassword) {
@@ -1010,8 +1010,8 @@ export const SettingsSection: React.FC = () => {
               </div>
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 flex items-start justify-between gap-4">
                 <div>
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">向非管理员开放「网站与图床中心」浏览权限</h4>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">默认关闭仅管理员可见；打开后非管理员（注册用户及未开启隐私锁时的访客）均可进入网站与图床中心浏览与导出书签（新增/删除与导入仍仅限管理员）。</p>
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">向非管理员开放「网站书签」浏览权限</h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">默认关闭仅管理员可见；打开后非管理员（注册用户及未开启隐私锁时的访客）均可进入网站书签浏览与导出书签（新增/编辑/删除与导入仍仅限管理员）。</p>
                 </div>
                 <input
                   type="checkbox"

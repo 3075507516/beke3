@@ -57,7 +57,7 @@ export const Header: React.FC<HeaderProps> = ({
   const navItems = [
     { id: 'blog', label: t('nav.blog'), icon: BookOpen },
     { id: 'bookmarks', label: t('nav.bookmarks'), icon: Bookmark },
-    { id: 'sites', label: t('nav.sites') || '网站图床', icon: Globe },
+    { id: 'sites', label: t('nav.sites') || '网站书签', icon: Globe },
     { id: 'otherFiles', label: t('nav.otherFiles') || '其它文件', icon: FolderArchive },
     { id: 'books', label: t('nav.books'), icon: BookOpen, restricted: true },
     { id: 'gallery', label: t('nav.gallery'), icon: Image, restricted: true },

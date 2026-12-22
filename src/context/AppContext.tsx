@@ -135,7 +135,7 @@ interface AppContextType {
   showToast: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
   dismissToast: (id: string) => void;
 
-  uploadFile: (file: File) => Promise<{ url: string; size: number; name: string }>;
+  uploadFile: (file: File) => Promise<{ url: string; size: number; name: string; originalName?: string; type?: string; extension?: string }>;
   deleteUploadedFiles: (
     urls: Array<string | undefined | null>,
     options?: {
@@ -1657,7 +1657,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [trashItems, deleteUploadedFiles]);
 
   // Robust file upload with real XMLHttpRequest progress tracking & local fallback
-  const uploadFile = async (file: File): Promise<{ url: string; size: number; name: string }> => {
+  const uploadFile = async (file: File): Promise<{ url: string; size: number; name: string; originalName?: string; type?: string; extension?: string }> => {
     startTransfer('upload', file.name);
     const uploadToken = getAdminSessionToken() || getUserSessionToken();
     const authHeaders: Record<string, string> = uploadToken ? { Authorization: `Bearer ${uploadToken}` } : {};
@@ -1686,7 +1686,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!completed.ok || !result.success) throw new Error(result.error || 'R2 分块上传未完成');
         addStorageUsage(file.size); updateTransferPercent(100); finishTransfer();
         showToast(`文件《${file.name}》已分块上传至 Cloudflare R2。`, 'success');
-        return { url: result.url, size: file.size, name: file.name };
+        return {
+          url: result.url,
+          size: Number(result.size || file.size),
+          name: String(result.originalName || result.name || file.name),
+          originalName: String(result.originalName || result.name || file.name),
+          type: String(result.type || file.type || 'application/octet-stream'),
+          extension: result.extension ? String(result.extension) : undefined,
+        };
       } catch (error: any) {
         if (uploadId && key) void fetch('/api/upload/multipart/abort', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ key, uploadId }) }).catch(() => undefined);
         finishTransfer(); showToast(`大文件上传失败：${error?.message || '请检查 R2_BUCKET、R2 访问权限和网络'}`, 'error'); throw error;
@@ -1715,6 +1722,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             url: fileKey,
             size: file.size,
             name: file.name,
+            originalName: file.name,
+            type: file.type || 'application/octet-stream',
           });
         } catch (err: any) {
           finishTransfer();
@@ -1725,7 +1734,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       try {
         const formData = new FormData();
-        formData.append('file', file);
+        formData.append('file', file, file.name);
+        formData.append('originalName', file.name);
+        if (file.type) formData.append('fileType', file.type);
 
         const xhr = new XMLHttpRequest();
         xhr.open('POST', '/api/upload', true);
@@ -1768,8 +1779,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 showToast(`文件《${file.name}》已成功同步至 ${targetName}！`, 'success');
                 resolve({
                   url: data.url,
-                  size: file.size,
-                  name: file.name,
+                  size: Number(data.size || file.size),
+                  name: String(data.originalName || data.name || file.name),
+                  originalName: String(data.originalName || data.name || file.name),
+                  type: String(data.type || file.type || 'application/octet-stream'),
+                  extension: data.extension ? String(data.extension) : undefined,
                 });
                 return;
               }

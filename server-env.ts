@@ -664,9 +664,12 @@ export async function getRuntimeEnv(): Promise<Record<string, any>> {
 
 function buildEnvView(DB: any, R2_BUCKET: any, KV: any): Record<string, any> {
   const configuredSessionSecret = String(process.env.ADMIN_SESSION_SECRET || '').trim();
-  const sessionSecret = configuredSessionSecret.length >= 32
+  const configuredAdminPassword = String(process.env.ADMIN_PASSWORD || '');
+  const sessionSecret = configuredSessionSecret.length >= 16
     ? configuredSessionSecret
-    : EPHEMERAL_SESSION_SECRET;
+    : configuredAdminPassword.length >= 6
+      ? ''
+      : EPHEMERAL_SESSION_SECRET;
 
   return {
     ...process.env,

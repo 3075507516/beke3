@@ -24,16 +24,140 @@ import {
   Check,
 } from 'lucide-react';
 
-const formatFileSize = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+const formatFileSize = (bytes?: number): string => {
+  if (bytes === undefined || bytes === null || !Number.isFinite(bytes)) return '未知大小';
+  if (bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 };
 
+const EXT_TO_MIME: Record<string, string> = {
+  apk: 'application/vnd.android.package-archive',
+  aab: 'application/x-authorware-bin',
+  xapk: 'application/vnd.android.package-archive',
+  ipa: 'application/octet-stream',
+  zip: 'application/zip',
+  rar: 'application/vnd.rar',
+  '7z': 'application/x-7z-compressed',
+  tar: 'application/x-tar',
+  gz: 'application/gzip',
+  tgz: 'application/gzip',
+  'tar.gz': 'application/gzip',
+  bz2: 'application/x-bzip2',
+  'tar.bz2': 'application/x-bzip2',
+  xz: 'application/x-xz',
+  'tar.xz': 'application/x-xz',
+  zst: 'application/zstd',
+  'tar.zst': 'application/zstd',
+  exe: 'application/vnd.microsoft.portable-executable',
+  msi: 'application/x-ms-installer',
+  dmg: 'application/x-apple-diskimage',
+  pkg: 'application/octet-stream',
+  deb: 'application/vnd.debian.binary-package',
+  rpm: 'application/x-rpm',
+  appimage: 'application/octet-stream',
+  iso: 'application/x-iso9660-image',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  csv: 'text/csv',
+  json: 'application/json',
+  epub: 'application/epub+zip',
+  mobi: 'application/x-mobipocket-ebook',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  m4a: 'audio/mp4',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  webm: 'video/webm',
+};
+
+const MIME_TO_EXT: Record<string, string> = {
+  'application/vnd.android.package-archive': 'apk',
+  'application/zip': 'zip',
+  'application/x-zip-compressed': 'zip',
+  'application/vnd.rar': 'rar',
+  'application/x-rar-compressed': 'rar',
+  'application/x-7z-compressed': '7z',
+  'application/x-tar': 'tar',
+  'application/gzip': 'gz',
+  'application/x-gzip': 'gz',
+  'application/x-bzip2': 'bz2',
+  'application/x-xz': 'xz',
+  'application/x-iso9660-image': 'iso',
+  'application/x-apple-diskimage': 'dmg',
+  'application/vnd.debian.binary-package': 'deb',
+  'application/x-rpm': 'rpm',
+  'application/pdf': 'pdf',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.ms-powerpoint': 'ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'application/epub+zip': 'epub',
+  'text/plain': 'txt',
+  'text/markdown': 'md',
+  'text/csv': 'csv',
+  'application/json': 'json',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/bmp': 'bmp',
+  'image/avif': 'avif',
+  'audio/mpeg': 'mp3',
+  'audio/wav': 'wav',
+  'audio/flac': 'flac',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+};
+
+const safeDecodeName = (raw: string): string => {
+  let value = String(raw || '').trim();
+  for (let i = 0; i < 2; i++) {
+    if (!/%[0-9a-fA-F]{2}/.test(value)) break;
+    try {
+      const decoded = decodeURIComponent(value);
+      if (decoded === value) break;
+      value = decoded;
+    } catch {
+      break;
+    }
+  }
+  return value;
+};
+
+const stripStorageKeyPrefix = (raw: string): string => {
+  const withoutPath = safeDecodeName(raw).split('?')[0].replace(/^\/api\/files\//i, '').replace(/^multipart\/\d+\//i, '').trim();
+  const stripped = withoutPath
+    .replace(/^\d{10,15}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i, '')
+    .replace(/^idb_file_\d{10,15}_/i, '');
+  return stripped || withoutPath;
+};
+
 const splitFilename = (filename: string): { stem: string; ext: string } => {
-  const clean = filename.split('?')[0].trim();
+  const clean = safeDecodeName(filename).split('?')[0].trim();
   const compoundExts = ['.tar.gz', '.tar.bz2', '.tar.xz', '.tar.zst'];
   const lower = clean.toLowerCase();
   for (const compound of compoundExts) {
@@ -56,24 +180,77 @@ const splitFilename = (filename: string): { stem: string; ext: string } => {
 
 const getExtensionFromName = (filename: string): string => {
   const { ext } = splitFilename(filename);
-  return ext ? ext.toUpperCase().slice(0, 12) : 'FILE';
+  return ext ? ext.toUpperCase().slice(0, 12) : '';
+};
+
+const inferMimeFromExt = (ext: string, rawMime?: string): string => {
+  const cleanedMime = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  if (cleanedMime && cleanedMime !== 'application/octet-stream' && cleanedMime !== 'binary/octet-stream') {
+    return String(rawMime || '').split(';')[0].trim();
+  }
+  const lower = String(ext || '').toLowerCase();
+  return EXT_TO_MIME[lower] || 'application/octet-stream';
 };
 
 const inferCategory = (ext: string): string => {
   const lower = ext.toLowerCase();
   if (['apk', 'aab', 'ipa', 'xapk'].includes(lower)) return '安装包';
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'tar.gz', 'tar.bz2', 'tar.xz'].includes(lower)) return '压缩包';
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'tar.gz', 'tar.bz2', 'tar.xz', 'tar.zst'].includes(lower)) return '压缩包';
   if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'iso'].includes(lower)) return '软件安装';
-  if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'json'].includes(lower)) return '文档资料';
+  if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'json', 'epub', 'mobi'].includes(lower)) return '文档资料';
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'].includes(lower)) return '图像素材';
   if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'mp4', 'mov', 'mkv', 'webm'].includes(lower)) return '音视频';
   return '通用文件';
 };
 
+const getFormatLabel = (ext: string, mimeType: string): string => {
+  const lower = ext.toLowerCase();
+  if (lower === 'apk') return 'Android 应用安装包';
+  if (lower === 'xapk') return 'Android 扩展安装包';
+  if (lower === 'aab') return 'Android App Bundle';
+  if (lower === 'ipa') return 'iOS 应用安装包';
+  if (lower === 'zip') return 'ZIP 压缩归档';
+  if (lower === 'rar') return 'RAR 压缩归档';
+  if (lower === '7z') return '7-Zip 高压缩归档';
+  if (['tar', 'gz', 'tgz', 'tar.gz', 'bz2', 'tar.bz2', 'xz', 'tar.xz', 'zst', 'tar.zst'].includes(lower)) return 'Linux/Unix 压缩包';
+  if (lower === 'pdf') return 'PDF 便携式文档';
+  if (lower === 'iso') return '光盘镜像文件';
+  if (lower === 'dmg') return 'macOS 磁盘镜像';
+  if (lower === 'deb') return 'Debian/Ubuntu 安装包';
+  if (lower === 'rpm') return 'RPM 安装包';
+  if (mimeType && mimeType !== 'application/octet-stream') return mimeType;
+  return ext ? `${ext.toUpperCase()} 文件` : '二进制通用文件';
+};
+
+const normalizeOtherFileMeta = (item: OtherFileItem) => {
+  const rawCandidate = item.originalFilename || item.name || item.fileUrl || '';
+  const decoded = stripStorageKeyPrefix(rawCandidate);
+  const urlExt = item.fileUrl ? getExtensionFromName(stripStorageKeyPrefix(item.fileUrl)) : '';
+  const nameExt = getExtensionFromName(decoded);
+  const storedExt = String(item.extension || '').trim().replace(/^\./, '').toUpperCase();
+  const cleanMimeInput = String(item.mimeType || '').split(';')[0].trim().toLowerCase();
+  const mimeExt = cleanMimeInput && MIME_TO_EXT[cleanMimeInput] ? MIME_TO_EXT[cleanMimeInput].toUpperCase() : '';
+  const resolvedExt =
+    nameExt ||
+    (storedExt && storedExt !== 'FILE' ? storedExt : '') ||
+    urlExt ||
+    mimeExt ||
+    'FILE';
+  const displayName =
+    decoded && splitFilename(decoded).ext
+      ? decoded
+      : decoded && resolvedExt !== 'FILE' && !decoded.toLowerCase().endsWith(`.${resolvedExt.toLowerCase()}`)
+        ? `${decoded}.${resolvedExt.toLowerCase()}`
+        : decoded || `file.${resolvedExt.toLowerCase()}`;
+  const mimeType = inferMimeFromExt(resolvedExt, item.mimeType);
+  const category = inferCategory(resolvedExt);
+  const formatLabel = getFormatLabel(resolvedExt, mimeType);
+  return { displayName, extLabel: resolvedExt.slice(0, 12), mimeType, category, formatLabel };
+};
+
 const isImageFile = (item: OtherFileItem): boolean => {
-  const mime = String(item.mimeType || '').toLowerCase();
-  const ext = (item.extension || getExtensionFromName(item.originalFilename || item.name)).toLowerCase();
-  return mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'].includes(ext);
+  const meta = normalizeOtherFileMeta(item);
+  return meta.mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'].includes(meta.extLabel.toLowerCase());
 };
 
 export const OtherFilesSection: React.FC = () => {
@@ -138,19 +315,29 @@ export const OtherFilesSection: React.FC = () => {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         const uploaded = await uploadFile(file);
-        const rawName = file.name || uploaded.name || `file-${Date.now()}`;
-        const ext = getExtensionFromName(rawName);
+        const rawName = safeDecodeName(file.name || uploaded.originalName || uploaded.name || `file-${Date.now()}`);
+        const rawExt = getExtensionFromName(rawName) || (uploaded.extension && uploaded.extension !== 'FILE' ? uploaded.extension.toUpperCase() : '');
+        const cleanFileMime = String(file.type || uploaded.type || '').split(';')[0].trim().toLowerCase();
+        const resolvedExt =
+          rawExt ||
+          (cleanFileMime && MIME_TO_EXT[cleanFileMime] ? MIME_TO_EXT[cleanFileMime].toUpperCase() : '') ||
+          'FILE';
+        const finalName =
+          rawName && !splitFilename(rawName).ext && resolvedExt !== 'FILE'
+            ? `${rawName}.${resolvedExt.toLowerCase()}`
+            : rawName;
+        const resolvedMime = inferMimeFromExt(resolvedExt, file.type || uploaded.type);
         additions.push({
           id: `ofile-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
           ownerId: currentUser?.id,
           ownerUsername: currentUser?.username,
-          name: rawName,
-          originalFilename: rawName,
+          name: finalName,
+          originalFilename: finalName,
           fileUrl: uploaded.url,
-          fileSize: file.size,
-          mimeType: file.type || 'application/octet-stream',
-          extension: ext,
-          category: inferCategory(ext),
+          fileSize: Number.isFinite(file.size) && file.size > 0 ? file.size : (Number(uploaded.size) || 0),
+          mimeType: resolvedMime,
+          extension: resolvedExt,
+          category: inferCategory(resolvedExt),
           description: customNote.trim() || undefined,
           createdAt: Date.now() + i,
           updatedAt: Date.now() + i,
@@ -168,8 +355,9 @@ export const OtherFilesSection: React.FC = () => {
   };
 
   const startRename = (item: OtherFileItem) => {
+    const meta = normalizeOtherFileMeta(item);
     setRenamingId(item.id);
-    setRenameDraft(item.originalFilename || item.name || '');
+    setRenameDraft(meta.displayName);
   };
 
   const commitRename = (item: OtherFileItem) => {
@@ -178,12 +366,13 @@ export const OtherFilesSection: React.FC = () => {
       setRenamingId(null);
       return;
     }
-    const orig = item.originalFilename || item.name || '';
-    const origParts = splitFilename(orig);
+    const origMeta = normalizeOtherFileMeta(item);
+    const origParts = splitFilename(origMeta.displayName);
     const nextParts = splitFilename(cleaned);
     // Preserve original extension if user omitted an extension while renaming
     const finalName = !nextParts.ext && origParts.ext ? `${cleaned}.${origParts.ext}` : cleaned;
-    const nextExt = getExtensionFromName(finalName);
+    const nextExt = getExtensionFromName(finalName) || origMeta.extLabel || 'FILE';
+    const nextMime = inferMimeFromExt(nextExt, nextExt === origMeta.extLabel ? item.mimeType : undefined);
 
     setOtherFiles(prev =>
       prev.map(entry =>
@@ -193,6 +382,7 @@ export const OtherFilesSection: React.FC = () => {
               name: finalName,
               originalFilename: finalName,
               extension: nextExt,
+              mimeType: nextMime,
               category: inferCategory(nextExt),
               updatedAt: Date.now(),
             }
@@ -250,7 +440,7 @@ export const OtherFilesSection: React.FC = () => {
 
   const handleDownloadSingle = async (item: OtherFileItem) => {
     try {
-      const displayName = item.originalFilename || item.name || 'download.bin';
+      const displayName = normalizeOtherFileMeta(item).displayName || 'download.bin';
       const resolved = await resolveFileUrl(item.fileUrl);
       let downloadUrl = resolved;
       if (resolved.startsWith('/api/files/')) {
@@ -276,7 +466,7 @@ export const OtherFilesSection: React.FC = () => {
       const zip = new JSZip();
       for (let i = 0; i < targets.length; i++) {
         const item = targets[i];
-        const filename = item.originalFilename || item.name || `file-${i + 1}`;
+        const filename = normalizeOtherFileMeta(item).displayName || `file-${i + 1}`;
         try {
           const resolved = await resolveFileUrl(item.fileUrl);
           const resp = await fetch(resolved);
@@ -301,17 +491,18 @@ export const OtherFilesSection: React.FC = () => {
   };
 
   const renderSchematicArtwork = (item: OtherFileItem, compact = false) => {
-    const ext = (item.extension || getExtensionFromName(item.originalFilename || item.name)).toUpperCase();
+    const meta = normalizeOtherFileMeta(item);
+    const ext = meta.extLabel.toUpperCase();
     const lower = ext.toLowerCase();
     const isApk = ['apk', 'aab', 'ipa', 'xapk'].includes(lower);
-    const isArchive = ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'tar.gz', 'tar.bz2', 'tar.xz'].includes(lower);
+    const isArchive = ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'tar.gz', 'tar.bz2', 'tar.xz', 'tar.zst'].includes(lower);
     const isInstaller = ['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'iso'].includes(lower);
-    const isDoc = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'json'].includes(lower);
+    const isDoc = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'json', 'epub', 'mobi'].includes(lower);
 
     if (isImageFile(item) && item.fileUrl) {
       return (
         <div className={compact ? 'w-12 h-10 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0 bg-slate-100 dark:bg-slate-800' : 'relative w-full aspect-[16/9] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800'}>
-          <SafeImage src={item.fileUrl} alt={item.originalFilename || item.name} className="w-full h-full object-cover" imageClassName="w-full h-full object-cover" />
+          <SafeImage src={item.fileUrl} alt={meta.displayName} className="w-full h-full object-cover" imageClassName="w-full h-full object-cover" />
           {!compact && (
             <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-mono font-bold">
               {ext}
@@ -687,8 +878,9 @@ export const OtherFilesSection: React.FC = () => {
         <div className={getLayoutClass()}>
           {filteredFiles.map(item => {
             const isSelected = selectedIds.includes(item.id);
-            const displayName = item.originalFilename || item.name;
-            const extLabel = (item.extension || getExtensionFromName(displayName)).toUpperCase();
+            const meta = normalizeOtherFileMeta(item);
+            const displayName = meta.displayName;
+            const extLabel = meta.extLabel;
             const isRenaming = renamingId === item.id;
 
             if (currentViewMode === 'small') {
@@ -736,15 +928,18 @@ export const OtherFilesSection: React.FC = () => {
                       ) : (
                         <>
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate" title={displayName}>
                               {displayName}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono text-slate-500 shrink-0">
-                              {extLabel}
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-bold text-indigo-600 dark:text-indigo-300 shrink-0">
+                              .{extLabel}
+                            </span>
+                            <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40 text-[10px] text-sky-700 dark:text-sky-300 shrink-0">
+                              {meta.category}
                             </span>
                           </div>
-                          <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                            {formatFileSize(item.fileSize)} • {new Date(item.createdAt).toLocaleDateString()}
+                          <p className="text-[11px] text-slate-400 truncate mt-0.5" title={`${meta.formatLabel} · ${meta.mimeType}`}>
+                            {formatFileSize(item.fileSize)} • {meta.formatLabel} • {new Date(item.createdAt).toLocaleDateString()}
                             {item.description ? ` • ${item.description}` : ''}
                           </p>
                         </>
@@ -832,16 +1027,19 @@ export const OtherFilesSection: React.FC = () => {
                         </button>
                       </div>
                     ) : (
-                      <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 break-all line-clamp-2">
+                      <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 break-all line-clamp-2" title={displayName}>
                         {displayName}
                       </h3>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                      <span className="font-mono font-medium text-indigo-600 dark:text-indigo-300">{extLabel}</span>
-                      <span>•</span>
-                      <span>{formatFileSize(item.fileSize)}</span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 font-mono font-bold text-indigo-600 dark:text-indigo-300">.{extLabel}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-medium text-slate-600 dark:text-slate-300">{meta.category}</span>
+                      <span className="font-mono">{formatFileSize(item.fileSize)}</span>
                     </div>
+                    <p className="text-[10px] text-slate-400 font-mono truncate" title={meta.mimeType}>
+                      {meta.formatLabel}{meta.mimeType && meta.mimeType !== meta.formatLabel ? ` · ${meta.mimeType}` : ''}
+                    </p>
 
                     {item.description && (
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words line-clamp-2">

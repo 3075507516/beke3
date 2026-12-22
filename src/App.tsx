@@ -319,10 +319,10 @@ const MainLayout: React.FC = () => {
               <span className="text-[11px] text-amber-600/90 dark:text-amber-400/90 break-words">
                 {(() => {
                   const publicSections: string[] = [];
-                  if (systemSettings.allowPublicSitesAccess) publicSections.push('网站图床中心');
+                  if (systemSettings.allowPublicSitesAccess) publicSections.push('网站书签');
                   if (systemSettings.allowPublicOtherFilesAccess) publicSections.push('其它文件专区');
                   const privateSections = ['备份区', '邮箱中枢', '系统设置'];
-                  if (!systemSettings.allowPublicSitesAccess) privateSections.push('网站图床专区');
+                  if (!systemSettings.allowPublicSitesAccess) privateSections.push('网站书签');
                   if (!systemSettings.allowPublicOtherFilesAccess) privateSections.push('其它文件专区');
                   return `系统权限说明：${privateSections.join('、')}仅管理员可见${publicSections.length ? `；${publicSections.join('、')}已开启公开浏览` : ''}`;
                 })()}

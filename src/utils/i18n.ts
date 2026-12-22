@@ -233,7 +233,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
     nav: {
       blog: '博客',
       bookmarks: '收藏',
-      sites: '网站图床',
+      sites: '网站书签',
       otherFiles: '其它文件',
       books: '书架',
       gallery: '相册',
@@ -421,7 +421,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
     nav: {
       blog: '部落格',
       bookmarks: '收藏',
-      sites: '網站圖床',
+      sites: '網站書籤',
       otherFiles: '其他檔案',
       books: '書架',
       gallery: '相簿',
@@ -609,7 +609,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
     nav: {
       blog: 'Blog',
       bookmarks: 'Bookmarks',
-      sites: 'Websites & Host',
+      sites: 'Web Bookmarks',
       otherFiles: 'Other Files',
       books: 'Bookshelf',
       gallery: 'Gallery',
@@ -797,7 +797,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
     nav: {
       blog: '블로그',
       bookmarks: '북마크',
-      sites: '웹사이트 및 이미지호스트',
+      sites: '웹 북마크',
       otherFiles: '기타 파일',
       books: '서재',
       gallery: '갤러리',
@@ -985,7 +985,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
     nav: {
       blog: 'المدونة',
       bookmarks: 'المحفوظات',
-      sites: 'المواقع ومستودع الصور',
+      sites: 'إشارات المواقع',
       otherFiles: 'ملفات أخرى',
       books: 'المكتبة',
       gallery: 'معرض الصور',
@@ -1173,7 +1173,7 @@ const baseI18nDict: Record<BaseLocale, Translations> = {
     nav: {
       blog: 'ब्लॉग',
       bookmarks: 'बुकमार्क',
-      sites: 'वेबसाइटें और इमेज होस्ट',
+      sites: 'वेब बुकमार्क',
       otherFiles: 'अन्य फ़ाइलें',
       books: 'पुस्तकालय',
       gallery: 'गैलरी',

@@ -300,15 +300,6 @@ function base64UrlEncode(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-async function createAdminSessionToken(env: any): Promise<string> {
-  const secret = getAdminSessionSecret(env);
-  if (!secret) return '';
-  const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ role: 'admin', exp: Date.now() + 7 * 24 * 60 * 60 * 1000 })));
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
-  return `${payload}.${base64UrlEncode(signature)}`;
-}
-
 function getConfiguredAdminPassword(env: any): string {
   const password = typeof env.ADMIN_PASSWORD === 'string' ? env.ADMIN_PASSWORD : String(env.ADMIN_PASSWORD ?? '');
   return password.length < 6 ? '' : password;
@@ -316,11 +307,125 @@ function getConfiguredAdminPassword(env: any): string {
 
 function getAdminSessionSecret(env: any): string {
   const configuredSecret = String(env.ADMIN_SESSION_SECRET || '').trim();
-  return configuredSecret.length >= 32 ? configuredSecret : '';
+  return configuredSecret.length >= 16 ? configuredSecret : '';
+}
+
+async function resolveEffectiveSessionSecret(env: any): Promise<string> {
+  const explicitSecret = getAdminSessionSecret(env);
+  if (explicitSecret) return explicitSecret;
+  const adminPassword = getConfiguredAdminPassword(env);
+  if (!adminPassword) return '';
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`fox3:hmac-session:v1:${adminPassword}`)),
+  );
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const EXT_TO_MIME_MAP: Record<string, string> = {
+  apk: 'application/vnd.android.package-archive',
+  aab: 'application/x-authorware-bin',
+  xapk: 'application/vnd.android.package-archive',
+  ipa: 'application/octet-stream',
+  zip: 'application/zip',
+  rar: 'application/vnd.rar',
+  '7z': 'application/x-7z-compressed',
+  tar: 'application/x-tar',
+  gz: 'application/gzip',
+  tgz: 'application/gzip',
+  'tar.gz': 'application/gzip',
+  bz2: 'application/x-bzip2',
+  'tar.bz2': 'application/x-bzip2',
+  xz: 'application/x-xz',
+  'tar.xz': 'application/x-xz',
+  zst: 'application/zstd',
+  'tar.zst': 'application/zstd',
+  iso: 'application/x-iso9660-image',
+  dmg: 'application/x-apple-diskimage',
+  deb: 'application/vnd.debian.binary-package',
+  rpm: 'application/x-rpm',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  epub: 'application/epub+zip',
+  mobi: 'application/x-mobipocket-ebook',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  m4a: 'audio/mp4',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  webm: 'video/webm',
+};
+
+function extractFileExt(filename: string): string {
+  const clean = String(filename || '').split('?')[0].trim().toLowerCase();
+  for (const compound of ['tar.gz', 'tar.bz2', 'tar.xz', 'tar.zst']) {
+    if (clean.endsWith(`.${compound}`)) return compound;
+  }
+  const lastDot = clean.lastIndexOf('.');
+  if (lastDot <= 0 || lastDot === clean.length - 1) return '';
+  return clean.slice(lastDot + 1);
+}
+
+function inferMimeTypeFromFilename(filename: string, rawMime?: string): string {
+  const normalizedMime = String(rawMime || '').trim().toLowerCase();
+  if (normalizedMime && normalizedMime !== 'application/octet-stream' && normalizedMime !== 'binary/octet-stream') {
+    return String(rawMime).trim();
+  }
+  const ext = extractFileExt(filename);
+  return EXT_TO_MIME_MAP[ext] || 'application/octet-stream';
+}
+
+function safeDecodeFilename(raw: string): string {
+  let value = String(raw || '').trim();
+  for (let i = 0; i < 2; i++) {
+    if (!/%[0-9a-fA-F]{2}/.test(value)) break;
+    try {
+      const decoded = decodeURIComponent(value);
+      if (decoded === value) break;
+      value = decoded;
+    } catch {
+      break;
+    }
+  }
+  return value.replace(/[\r\n"\\\/]+/g, '_').trim();
+}
+
+function buildSafeContentDisposition(disposition: 'inline' | 'attachment', rawName: string): string {
+  const finalName = safeDecodeFilename(rawName) || 'download.bin';
+  const asciiFallback = finalName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download.bin';
+  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(finalName)}`;
+}
+
+async function createAdminSessionToken(env: any): Promise<string> {
+  const secret = await resolveEffectiveSessionSecret(env);
+  if (!secret) return '';
+  const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ role: 'admin', exp: Date.now() + 7 * 24 * 60 * 60 * 1000 })));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
+  return `${payload}.${base64UrlEncode(signature)}`;
 }
 
 async function hasAdminSession(request: Request, env: any): Promise<boolean> {
-  const secret = getAdminSessionSecret(env);
+  const secret = await resolveEffectiveSessionSecret(env);
   const token = request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') || '';
   if (!secret || !token) return false;
   const [payload, signature, extra] = token.split('.');
@@ -339,7 +444,7 @@ async function hasAdminSession(request: Request, env: any): Promise<boolean> {
 }
 
 async function createUserSessionToken(env: any, userId: string): Promise<string> {
-  const secret = getAdminSessionSecret(env);
+  const secret = await resolveEffectiveSessionSecret(env);
   if (!secret || !userId) return '';
   const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ role: 'user', sub: userId, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 })));
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -348,7 +453,7 @@ async function createUserSessionToken(env: any, userId: string): Promise<string>
 }
 
 async function getAuthenticatedUser(request: Request, env: any): Promise<{ id: string; username: string } | null> {
-  const secret = getAdminSessionSecret(env);
+  const secret = await resolveEffectiveSessionSecret(env);
   const token = request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') || '';
   if (!secret || !token || !env.DB) return null;
   const [payload, signature, extra] = token.split('.');
@@ -906,6 +1011,8 @@ export const onRequest = async (context: any) => {
         adminUsername: defaultAdminName,
         isCustomPasswordConfigured: hasConfiguredPassword,
         isSessionSecretConfigured: Boolean(getAdminSessionSecret(env)),
+        isSessionSecretOptional: true,
+        isSessionReady: Boolean(getAdminSessionSecret(env) || hasConfiguredPassword),
         singleAdminEnforced: true,
         message: `单一管理员唯一性已生效，仅允许唯一超级管理员【${defaultAdminName}】`,
       }), {
@@ -949,7 +1056,7 @@ export const onRequest = async (context: any) => {
             createdAt: Date.now(),
             status: 'active',
           } : null,
-          message: isMatch ? '管理员身份鉴权成功' : credentialsMatch ? '请独立配置至少 32 个字符的 ADMIN_SESSION_SECRET（不可使用 ADMIN_PASSWORD 代替）' : '管理员账号或密码不正确',
+          message: isMatch ? '管理员身份鉴权成功' : credentialsMatch ? '未能签发会话令牌，请检查 ADMIN_PASSWORD（至少 6 位）' : '管理员账号或密码不正确',
         }), {
           headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' }
         });
@@ -984,7 +1091,7 @@ export const onRequest = async (context: any) => {
       if (isAdminAccount && validAdminPass && inputPass === validAdminPass) {
         const sessionToken = await createAdminSessionToken(env);
         if (!sessionToken) {
-          return new Response(JSON.stringify({ success: false, authenticated: false, message: '请独立配置至少 32 个字符的 ADMIN_SESSION_SECRET（不可使用 ADMIN_PASSWORD 代替）' }), {
+          return new Response(JSON.stringify({ success: false, authenticated: false, message: '未能签发管理员会话令牌，请确认后台已设置至少 6 位的 ADMIN_PASSWORD' }), {
             status: 503,
             headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' }
           });
@@ -1027,7 +1134,7 @@ export const onRequest = async (context: any) => {
             if (userRow.status !== 'active') return new Response(JSON.stringify({ success: false, authenticated: false, message: '该账户已停用，请联系管理员' }), { status: 403, headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' } });
             if (await verifyUserPassword(env.DB, userRow, inputPass)) {
               const userSessionToken = await createUserSessionToken(env, String(userRow.id));
-              if (!userSessionToken) return Response.json({ success: false, authenticated: false, message: '用户云端同步会话不可用，请检查 ADMIN_SESSION_SECRET 配置' }, { status: 503, headers });
+              if (!userSessionToken) return Response.json({ success: false, authenticated: false, message: '用户云端同步会话不可用，请先在后台设置 ADMIN_PASSWORD 或可选的 ADMIN_SESSION_SECRET' }, { status: 503, headers });
               return new Response(JSON.stringify({
                 success: true,
                 authenticated: true,
@@ -2151,12 +2258,19 @@ export const onRequest = async (context: any) => {
       const multipartChunkSize = 8 * 1024 * 1024;
       const maxProjectObjectBytes = multipartChunkSize * 10000;
       if (!Number.isSafeInteger(expectedSize) || expectedSize < 1 || expectedSize > maxProjectObjectBytes) return Response.json({ success: false, error: '文件大小无效或超过本项目当前 78.125 GiB 分块上传上限；R2 服务本身单对象上限为 5 TiB' }, { status: 413, headers });
-      const name = String(input.name || 'upload.bin').slice(0, 240);
-      if (/\.(html?|xhtml|svg|xml|js|mjs|cjs|wasm|php|phtml|exe|dll|bat|cmd|sh)$/i.test(name) || /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|application\/(javascript|ecmascript|wasm|x-msdownload)|text\/javascript)/i.test(String(input.type || ''))) return Response.json({ success: false, error: '不接受可执行网页、脚本或程序文件' }, { status: 415, headers });
+      const name = safeDecodeFilename(String(input.name || 'upload.bin')).slice(0, 240) || 'upload.bin';
+      const inferredType = inferMimeTypeFromFilename(name, String(input.type || ''));
+      if (/\.(html?|xhtml|svg|xml|js|mjs|cjs|wasm|php|phtml|exe|dll|bat|cmd|sh)$/i.test(name) || /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|application\/(javascript|ecmascript|wasm|x-msdownload)|text\/javascript)/i.test(inferredType)) return Response.json({ success: false, error: '不接受可执行网页、脚本或程序文件' }, { status: 415, headers });
       const safeName = name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 150) || 'upload.bin';
       const key = `multipart/${expectedSize}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
-      const upload = await uploadBucket.createMultipartUpload(key, { httpMetadata: { contentType: String(input.type || 'application/octet-stream') }, customMetadata: { originalName: encodeURIComponent(name), expectedSize: String(expectedSize), uploadedAt: String(Date.now()) } });
-      return Response.json({ success: true, key, uploadId: upload.uploadId, name, type: String(input.type || 'application/octet-stream') }, { headers });
+      const upload = await uploadBucket.createMultipartUpload(key, {
+        httpMetadata: {
+          contentType: inferredType,
+          contentDisposition: buildSafeContentDisposition('inline', name),
+        },
+        customMetadata: { originalName: encodeURIComponent(name), expectedSize: String(expectedSize), uploadedAt: String(Date.now()) },
+      });
+      return Response.json({ success: true, key, uploadId: upload.uploadId, name, originalName: name, extension: extractFileExt(name).toUpperCase() || 'FILE', type: inferredType }, { headers });
     } catch (error: any) { return Response.json({ success: false, error: error?.message || '无法创建 R2 分块上传' }, { status: 500, headers }); }
   }
   if (path === '/upload/multipart/part' && request.method === 'PUT') {
@@ -2192,7 +2306,9 @@ export const onRequest = async (context: any) => {
         const upUser = upAdmin ? null : await getAuthenticatedUser(request, env);
         await recordFileOwner(env.DB, input.key, upAdmin ? 'admin' : (upUser?.id || 'public'));
       }
-      return Response.json({ success: true, key: input.key, url: `/api/files/${encodeURIComponent(input.key)}`, name: String(input.name || 'upload.bin'), size: completed.size, storedTarget: 'r2', type: String(input.type || 'application/octet-stream') }, { headers });
+      const finalName = safeDecodeFilename(String(input.name || 'upload.bin')).slice(0, 240) || 'upload.bin';
+      const finalType = inferMimeTypeFromFilename(finalName, String(input.type || ''));
+      return Response.json({ success: true, key: input.key, url: `/api/files/${encodeURIComponent(input.key)}`, name: finalName, originalName: finalName, extension: extractFileExt(finalName).toUpperCase() || 'FILE', size: completed.size, storedTarget: 'r2', type: finalType }, { headers });
     } catch (error: any) { return Response.json({ success: false, error: error?.message || '无法完成 R2 分块上传' }, { status: 502, headers }); }
   }
 
@@ -2211,7 +2327,13 @@ export const onRequest = async (context: any) => {
         });
       }
       if (file.size > maxUploadBytes) return Response.json({ success: false, error: '该文件需通过 R2 分块上传；请检查前端版本及 R2_BUCKET 绑定' }, { status: 413, headers });
-      if (/\.(html?|xhtml|svg|xml|js|mjs|cjs|wasm|php|phtml|exe|dll|bat|cmd|sh)$/i.test(file.name) || /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|application\/(javascript|ecmascript|wasm|x-msdownload)|text\/javascript)/i.test(file.type)) {
+      const rawSubmittedOriginalName = String(formData.get('originalName') || '').trim();
+      const rawSubmittedType = String(formData.get('fileType') || '').trim();
+      const resolvedOriginalName = safeDecodeFilename(rawSubmittedOriginalName || file.name || 'upload.bin').slice(0, 240) || 'upload.bin';
+      const contentType = inferMimeTypeFromFilename(resolvedOriginalName, file.type || rawSubmittedType);
+      const blockedExtPattern = /\.(html?|xhtml|svg|xml|js|mjs|cjs|wasm|php|phtml|exe|dll|bat|cmd|sh)$/i;
+      const blockedMimePattern = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|application\/(javascript|ecmascript|wasm|x-msdownload)|text\/javascript)/i;
+      if (blockedExtPattern.test(file.name) || blockedExtPattern.test(resolvedOriginalName) || blockedMimePattern.test(file.type) || blockedMimePattern.test(contentType)) {
         return new Response(JSON.stringify({ success: false, error: '不接受可执行网页、脚本或程序文件' }), { status: 415, headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' } });
       }
 
@@ -2224,9 +2346,8 @@ export const onRequest = async (context: any) => {
         return new Response(JSON.stringify({ success: false, error: '该文件大小需绑定 Cloudflare R2 或配置服务端 COS/OSS/S3-compatible 存储；D1/KV/内存回退无法安全保存此文件' }), { status: 503, headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' } });
       }
 
-      const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 150) || 'upload.bin';
+      const safeFileName = resolvedOriginalName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 150) || 'upload.bin';
       const key = `${Date.now()}-${crypto.randomUUID()}-${safeFileName}`;
-      const contentType = file.type || 'application/octet-stream';
       const uploadIsAdmin = await hasAdminSession(request, env);
       const uploadUser = uploadIsAdmin ? null : await getAuthenticatedUser(request, env);
       const ownerId = uploadIsAdmin ? 'admin' : (uploadUser?.id || 'public');
@@ -2235,7 +2356,7 @@ export const onRequest = async (context: any) => {
       // If admin explicitly prefers the configured external bucket, try external store first.
       if (preferExternal && externalObjectStore) {
         try {
-          await putExternalObject(externalObjectStore, key, file.stream(), contentType, file.name);
+          await putExternalObject(externalObjectStore, key, file.stream(), contentType, resolvedOriginalName);
           storedTarget = externalObjectStore.provider;
         } catch (externalErr) {
           console.warn(`[fox3] Preferred ${externalObjectStore.provider.toUpperCase()} upload failed; falling back:`, externalErr);
@@ -2248,10 +2369,10 @@ export const onRequest = async (context: any) => {
           await primaryBucket.put(key, file.stream(), {
             httpMetadata: {
               contentType,
-              contentDisposition: `inline; filename="${safeFileName}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+              contentDisposition: buildSafeContentDisposition('inline', resolvedOriginalName),
             },
             customMetadata: {
-              originalName: encodeURIComponent(file.name),
+              originalName: encodeURIComponent(resolvedOriginalName),
               uploadedAt: String(Date.now()),
               uploadedBy: ownerId,
             }
@@ -2265,7 +2386,7 @@ export const onRequest = async (context: any) => {
       // 2. Secondary object storage: External S3 / R2 / B2 / COS / OSS via saved config or env secrets.
       if (storedTarget === 'none' && externalObjectStore) {
         try {
-          await putExternalObject(externalObjectStore, key, file.stream(), contentType, file.name);
+          await putExternalObject(externalObjectStore, key, file.stream(), contentType, resolvedOriginalName);
           storedTarget = externalObjectStore.provider;
         } catch (externalErr) {
           console.warn(`[fox3] ${externalObjectStore.provider.toUpperCase()} upload failed; trying bounded fallback:`, externalErr);
@@ -2296,7 +2417,7 @@ export const onRequest = async (context: any) => {
           await env.DB.prepare(
             `INSERT INTO fox3_files (key, name, type, size, data, uploadedAt)
              VALUES (?, ?, ?, ?, ?, ?)`
-          ).bind(key, file.name, contentType, file.size, base64Data, Date.now()).run();
+          ).bind(key, resolvedOriginalName, contentType, file.size, base64Data, Date.now()).run();
           storedTarget = 'd1';
         } catch (d1Err) {
           console.warn('[fox3] D1 file store failed:', d1Err);
@@ -2307,7 +2428,7 @@ export const onRequest = async (context: any) => {
       if (storedTarget === 'none' && canUseKvFallback) {
         try {
           await env.KV.put(`fox3_file_${key}`, JSON.stringify({
-            name: file.name,
+            name: resolvedOriginalName,
             type: contentType,
             size: file.size,
             data: base64Data,
@@ -2325,7 +2446,7 @@ export const onRequest = async (context: any) => {
           (globalThis as any).__fox3_file_store = {};
         }
         (globalThis as any).__fox3_file_store[key] = {
-          name: file.name,
+          name: resolvedOriginalName,
           type: contentType,
           size: file.size,
           data: base64Data,
@@ -2347,7 +2468,9 @@ export const onRequest = async (context: any) => {
         success: true,
         key,
         url: publicUrl,
-        name: file.name,
+        name: resolvedOriginalName,
+        originalName: resolvedOriginalName,
+        extension: extractFileExt(resolvedOriginalName).toUpperCase() || 'FILE',
         size: file.size,
         type: contentType,
         storedTarget,
@@ -2674,15 +2797,10 @@ export const onRequest = async (context: any) => {
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers });
 
-    const requestedFilename = String(url.searchParams.get('filename') || '').replace(/[\r\n"\\\/]+/g, '_').trim().slice(0, 180);
+    const requestedFilename = safeDecodeFilename(String(url.searchParams.get('filename') || '')).slice(0, 180);
     const buildContentDisposition = (rawName: string): string => {
-      let decoded = rawName || key;
-      try {
-        decoded = decodeURIComponent(decoded);
-      } catch {}
-      const finalName = (requestedFilename || decoded || key).replace(/[\r\n"\\\/]+/g, '_').trim() || 'download.bin';
-      const asciiFallback = finalName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download.bin';
-      return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(finalName)}`;
+      const targetName = requestedFilename || safeDecodeFilename(rawName || key) || 'download.bin';
+      return buildSafeContentDisposition(isDownload ? 'attachment' : 'inline', targetName);
     };
 
     // 1. Try fetch from R2
@@ -2696,12 +2814,11 @@ export const onRequest = async (context: any) => {
         if (object) {
           const responseHeaders = new Headers(headers);
           applyFileSafetyHeaders(responseHeaders);
-          responseHeaders.set('Content-Type', object.headers.get('content-type') || 'application/octet-stream');
-          responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
           const originalName = object.headers.get('x-amz-meta-original-name') || object.headers.get('x-oss-meta-original-name') || key;
-          if (isDownload) {
-            responseHeaders.set('Content-Disposition', buildContentDisposition(originalName));
-          }
+          const resolvedName = requestedFilename || safeDecodeFilename(originalName) || key;
+          responseHeaders.set('Content-Type', inferMimeTypeFromFilename(resolvedName, object.headers.get('content-type') || ''));
+          responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+          responseHeaders.set('Content-Disposition', buildContentDisposition(originalName));
           return new Response(object.body, { headers: responseHeaders });
         }
       } catch (e) {
@@ -2716,13 +2833,12 @@ export const onRequest = async (context: any) => {
           const responseHeaders = new Headers(headers);
           applyFileSafetyHeaders(responseHeaders);
           object.writeHttpMetadata(responseHeaders);
+          const originalName = object.customMetadata?.originalName || key;
+          const resolvedName = requestedFilename || safeDecodeFilename(originalName) || key;
+          responseHeaders.set('Content-Type', inferMimeTypeFromFilename(resolvedName, responseHeaders.get('Content-Type') || ''));
           responseHeaders.set('etag', object.httpEtag);
           responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
-
-          if (isDownload) {
-            const originalName = object.customMetadata?.originalName || key;
-            responseHeaders.set('Content-Disposition', buildContentDisposition(originalName));
-          }
+          responseHeaders.set('Content-Disposition', buildContentDisposition(originalName));
           return new Response(object.body, { headers: responseHeaders });
         }
       } catch (e) {}
@@ -2735,12 +2851,11 @@ export const onRequest = async (context: any) => {
         if (object) {
           const responseHeaders = new Headers(headers);
           applyFileSafetyHeaders(responseHeaders);
-          responseHeaders.set('Content-Type', object.headers.get('content-type') || 'application/octet-stream');
-          responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
           const originalName = object.headers.get('x-amz-meta-original-name') || object.headers.get('x-oss-meta-original-name') || key;
-          if (isDownload) {
-            responseHeaders.set('Content-Disposition', buildContentDisposition(originalName));
-          }
+          const resolvedName = requestedFilename || safeDecodeFilename(originalName) || key;
+          responseHeaders.set('Content-Type', inferMimeTypeFromFilename(resolvedName, object.headers.get('content-type') || ''));
+          responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+          responseHeaders.set('Content-Disposition', buildContentDisposition(originalName));
           return new Response(object.body, { headers: responseHeaders });
         }
       } catch (e) {
@@ -2764,12 +2879,11 @@ export const onRequest = async (context: any) => {
           }
           const responseHeaders = new Headers(headers);
           applyFileSafetyHeaders(responseHeaders);
-          responseHeaders.set('Content-Type', row.type || 'application/octet-stream');
+          const resolvedD1Name = requestedFilename || safeDecodeFilename(String(row.name || key));
+          responseHeaders.set('Content-Type', inferMimeTypeFromFilename(resolvedD1Name, String(row.type || '')));
           responseHeaders.set('Content-Length', String(len));
           responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
-          if (isDownload) {
-            responseHeaders.set('Content-Disposition', buildContentDisposition(String(row.name || key)));
-          }
+          responseHeaders.set('Content-Disposition', buildContentDisposition(String(row.name || key)));
           return new Response(bytes.buffer, { headers: responseHeaders });
         }
       } catch (e) {}
@@ -2790,12 +2904,11 @@ export const onRequest = async (context: any) => {
             }
             const responseHeaders = new Headers(headers);
             applyFileSafetyHeaders(responseHeaders);
-            responseHeaders.set('Content-Type', fileMeta.type || 'application/octet-stream');
+            const resolvedKvName = requestedFilename || safeDecodeFilename(String(fileMeta.name || key));
+            responseHeaders.set('Content-Type', inferMimeTypeFromFilename(resolvedKvName, String(fileMeta.type || '')));
             responseHeaders.set('Content-Length', String(len));
             responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
-            if (isDownload) {
-              responseHeaders.set('Content-Disposition', buildContentDisposition(String(fileMeta.name || key)));
-            }
+            responseHeaders.set('Content-Disposition', buildContentDisposition(String(fileMeta.name || key)));
             return new Response(bytes.buffer, { headers: responseHeaders });
           }
         }

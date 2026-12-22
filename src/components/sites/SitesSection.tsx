@@ -24,6 +24,8 @@ import {
   Loader2,
   Eye,
   AlertCircle,
+  Pencil,
+  Check,
 } from 'lucide-react';
 
 type SiteViewMode = 'cards' | 'medium' | 'small' | 'details';
@@ -57,6 +59,8 @@ export const SitesSection: React.FC = () => {
   const [fetchingLogoId, setFetchingLogoId] = useState<string | null>(null);
   const [batchLogoProgress, setBatchLogoProgress] = useState<{ current: number; total: number } | null>(null);
   const [showLogosLocal, setShowLogosLocal] = useState<boolean>(() => Boolean(systemSettings.showSiteLogos));
+  const [editingDescId, setEditingDescId] = useState<string | null>(null);
+  const [editingDescDraft, setEditingDescDraft] = useState('');
 
   const posterInputRef = useRef<HTMLInputElement>(null);
   const bookmarksInputRef = useRef<HTMLInputElement>(null);
@@ -95,25 +99,9 @@ export const SitesSection: React.FC = () => {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const exportSites = (items: WebSiteItem[], format: 'html' | 'txt' | 'json') => {
+  const exportSites = (items: WebSiteItem[]) => {
     const safe = items.filter(item => /^https?:\/\//i.test(item.url));
     if (!safe.length) return;
-    if (format === 'txt') {
-      downloadText(
-        `fox3-bookmarks-${Date.now()}.txt`,
-        safe.map(item => `${item.title}\t${item.url}${item.description ? `\t${item.description}` : ''}`).join('\n') + '\n',
-        'text/plain;charset=utf-8'
-      );
-      return;
-    }
-    if (format === 'json') {
-      downloadText(
-        `fox3-bookmarks-${Date.now()}.json`,
-        JSON.stringify(safe, null, 2),
-        'application/json;charset=utf-8'
-      );
-      return;
-    }
     const esc = (value: string) =>
       value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const rows = safe
@@ -263,6 +251,28 @@ export const SitesSection: React.FC = () => {
       void deleteUploadedFiles(urls, { exclude: { websiteIds: deletedIds } });
     }
     showToast(`已删除 ${deletedIds.length} 个书签站点`, 'success');
+  };
+
+  const startEditDesc = (site: WebSiteItem) => {
+    setEditingDescId(site.id);
+    setEditingDescDraft(site.description === '无自定义说明' ? '' : (site.description || ''));
+  };
+
+  const saveEditDesc = (site: WebSiteItem) => {
+    const nextDesc = editingDescDraft.trim() || '无自定义说明';
+    setWebsites(prev =>
+      prev.map(entry =>
+        entry.id === site.id ? { ...entry, description: nextDesc, updatedAt: Date.now() } : entry
+      )
+    );
+    setEditingDescId(null);
+    setEditingDescDraft('');
+    showToast(`已更新【${site.title}】的自定义说明`, 'success');
+  };
+
+  const cancelEditDesc = () => {
+    setEditingDescId(null);
+    setEditingDescDraft('');
   };
 
   const compressLogoToTinyWebp = async (base64: string, contentType: string): Promise<File | null> => {
@@ -506,10 +516,10 @@ export const SitesSection: React.FC = () => {
             </div>
             <h2 className="text-lg sm:text-xl font-bold font-serif-sc text-slate-800 dark:text-slate-100 flex items-center gap-2">
               <Globe className="w-5 h-5 text-sky-500 shrink-0" />
-              <span>网站与图床中心 (Websites & Image Host Hub)</span>
+              <span>网站书签</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 break-words">
-              可视化展示常用站点、自建图床与书签，支持中图/小图手机视图、一键抓取站点 Logo、搜索排序与批量管理
+              可视化展示常用站点与书签，支持修改每条网址的自定义说明、中图/小图手机视图、一键抓取站点 Logo、搜索排序与批量管理
             </p>
           </div>
 
@@ -564,7 +574,7 @@ export const SitesSection: React.FC = () => {
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-sky-500 hover:bg-sky-600 text-white text-xs font-semibold rounded-xl shadow-md transition shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>添加新网站/图床</span>
+                <span>添加新书签</span>
               </button>
             )}
 
@@ -684,28 +694,12 @@ export const SitesSection: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => exportSites(selectedSites.length ? websites.filter(site => selectedSites.includes(site.id)) : visibleWebsites, 'html')}
+                onClick={() => exportSites(selectedSites.length ? websites.filter(site => selectedSites.includes(site.id)) : visibleWebsites)}
                 disabled={!websites.length}
                 className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs disabled:opacity-40"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>{tx('下载书签 HTML')} ({selectedSites.length || visibleWebsites.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => exportSites(selectedSites.length ? websites.filter(site => selectedSites.includes(site.id)) : visibleWebsites, 'txt')}
-                disabled={!websites.length}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs disabled:opacity-40"
-              >
-                {tx('下载 TXT')}
-              </button>
-              <button
-                type="button"
-                onClick={() => exportSites(selectedSites.length ? websites.filter(site => selectedSites.includes(site.id)) : visibleWebsites, 'json')}
-                disabled={!websites.length}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs disabled:opacity-40"
-              >
-                {tx('下载 JSON')}
               </button>
               {isAdmin && (
                 <>
@@ -783,7 +777,7 @@ export const SitesSection: React.FC = () => {
                     />
                   </label>
                   <button
-                    onClick={() => exportSites([site], 'html')}
+                    onClick={() => exportSites([site])}
                     title="下载此网站书签 HTML"
                     className="rounded-xl bg-black/40 p-2 text-white transition hover:bg-sky-600"
                   >
@@ -828,7 +822,55 @@ export const SitesSection: React.FC = () => {
                     <span className="truncate">{site.url}</span>
                   </a>
                   <div className="mt-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-slate-50/80 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-100 dark:border-slate-800">
-                    <p className="whitespace-pre-wrap break-words">{site.description}</p>
+                    {editingDescId === site.id ? (
+                      <div className="space-y-2">
+                        <textarea
+                          rows={3}
+                          value={editingDescDraft}
+                          onChange={e => setEditingDescDraft(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Escape') cancelEditDesc();
+                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') saveEditDesc(site);
+                          }}
+                          autoFocus
+                          placeholder="输入自定义网址说明..."
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-sky-400 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                        />
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={cancelEditDesc}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200 text-[11px] font-medium"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>取消</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => saveEditDesc(site)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-600 text-white text-[11px] font-semibold"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>保存说明</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="whitespace-pre-wrap break-words flex-1 min-w-0">{site.description || '无自定义说明'}</p>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => startEditDesc(site)}
+                            title="修改自定义说明"
+                            className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg text-[10px] text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40 transition"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>改说明</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -934,9 +976,42 @@ export const SitesSection: React.FC = () => {
                   >
                     {site.url}
                   </a>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 break-words">
-                    {site.description || '—'}
-                  </p>
+                  {editingDescId === site.id ? (
+                    <div className="space-y-1.5 pt-0.5">
+                      <textarea
+                        rows={2}
+                        value={editingDescDraft}
+                        onChange={e => setEditingDescDraft(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Escape') cancelEditDesc();
+                          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') saveEditDesc(site);
+                        }}
+                        autoFocus
+                        placeholder="输入自定义说明..."
+                        className="w-full px-2 py-1 rounded-lg border border-sky-400 bg-white dark:bg-slate-900 text-[11px] text-slate-800 dark:text-slate-100 focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-1">
+                        <button type="button" onClick={cancelEditDesc} className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-[10px] text-slate-600 dark:text-slate-200">取消</button>
+                        <button type="button" onClick={() => saveEditDesc(site)} className="px-2 py-0.5 rounded bg-sky-500 text-white text-[10px] font-semibold">保存</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-start justify-between gap-1">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 break-words flex-1 min-w-0">
+                        {site.description || '—'}
+                      </p>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => startEditDesc(site)}
+                          title="修改自定义说明"
+                          className="shrink-0 p-1 rounded text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-1 pt-1.5 border-t border-slate-100 dark:border-slate-800">
@@ -956,7 +1031,7 @@ export const SitesSection: React.FC = () => {
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => exportSites([site], 'html')}
+                      onClick={() => exportSites([site])}
                       title="下载书签"
                       className="p-1.5 rounded-lg text-slate-500 hover:bg-sky-50 hover:text-sky-600"
                     >
@@ -1019,13 +1094,40 @@ export const SitesSection: React.FC = () => {
                   >
                     {site.url}
                   </a>
-                  {site.description && (
-                    <p className="text-[10px] text-slate-400 truncate">{site.description}</p>
+                  {editingDescId === site.id ? (
+                    <div className="flex items-center gap-1 mt-1">
+                      <input
+                        type="text"
+                        value={editingDescDraft}
+                        onChange={e => setEditingDescDraft(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') saveEditDesc(site);
+                          if (e.key === 'Escape') cancelEditDesc();
+                        }}
+                        autoFocus
+                        placeholder="输入自定义说明..."
+                        className="flex-1 min-w-0 px-2 py-0.5 rounded-lg border border-sky-400 bg-white dark:bg-slate-900 text-[11px] text-slate-800 dark:text-slate-100 focus:outline-none"
+                      />
+                      <button type="button" onClick={() => saveEditDesc(site)} className="p-1 rounded bg-sky-500 text-white" title="保存说明"><Check className="w-3 h-3" /></button>
+                      <button type="button" onClick={cancelEditDesc} className="p-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200" title="取消"><X className="w-3 h-3" /></button>
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-slate-400 truncate">{site.description || '无自定义说明'}</p>
                   )}
                 </div>
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                {isAdmin && editingDescId !== site.id && (
+                  <button
+                    type="button"
+                    onClick={() => startEditDesc(site)}
+                    title="修改自定义说明"
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-sky-50 hover:text-sky-600"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 {isAdmin && (
                   <button
                     type="button"
@@ -1040,7 +1142,7 @@ export const SitesSection: React.FC = () => {
                 )}
                 <button
                   type="button"
-                  onClick={() => exportSites([site], 'html')}
+                  onClick={() => exportSites([site])}
                   title={tx('下载书签')}
                   className="p-1.5 rounded-lg text-slate-500 hover:bg-sky-50 hover:text-sky-600"
                 >
@@ -1092,7 +1194,47 @@ export const SitesSection: React.FC = () => {
                 <a href={site.url} target="_blank" rel="noopener noreferrer" className="block break-all font-mono text-xs text-sky-600 hover:underline dark:text-sky-400">
                   {site.url}
                 </a>
-                <p className="whitespace-pre-wrap break-words text-xs text-slate-500 dark:text-slate-400">{site.description || '—'}</p>
+                {editingDescId === site.id ? (
+                  <div className="space-y-1.5 pt-1">
+                    <textarea
+                      rows={2}
+                      value={editingDescDraft}
+                      onChange={e => setEditingDescDraft(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Escape') cancelEditDesc();
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') saveEditDesc(site);
+                      }}
+                      autoFocus
+                      placeholder="输入自定义网址说明..."
+                      className="w-full px-2.5 py-1.5 rounded-xl border border-sky-400 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 focus:outline-none"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" onClick={() => saveEditDesc(site)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500 text-white text-[11px] font-semibold">
+                        <Check className="w-3 h-3" />
+                        <span>保存说明</span>
+                      </button>
+                      <button type="button" onClick={cancelEditDesc} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200 text-[11px]">
+                        <X className="w-3 h-3" />
+                        <span>取消</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2">
+                    <p className="whitespace-pre-wrap break-words text-xs text-slate-500 dark:text-slate-400 flex-1 min-w-0">{site.description || '—'}</p>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => startEditDesc(site)}
+                        title="修改自定义说明"
+                        className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] text-slate-500 hover:text-sky-600 hover:border-sky-300"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>改说明</span>
+                      </button>
+                    )}
+                  </div>
+                )}
                 <span className="text-[10px] text-slate-400">{tx('添加时间')}：{new Date(site.createdAt).toLocaleDateString()}</span>
               </div>
               <div className="flex flex-wrap shrink-0 items-center gap-2 self-end sm:self-center">
@@ -1120,7 +1262,7 @@ export const SitesSection: React.FC = () => {
                 )}
                 <button
                   type="button"
-                  onClick={() => exportSites([site], 'html')}
+                  onClick={() => exportSites([site])}
                   title={tx('下载书签')}
                   aria-label={tx('下载书签')}
                   className="rounded-lg p-2 text-slate-500 hover:bg-sky-50 hover:text-sky-600"
@@ -1160,7 +1302,7 @@ export const SitesSection: React.FC = () => {
             <div className="flex items-center justify-between border-b pb-3 border-slate-100 dark:border-slate-800">
               <h3 className="text-lg font-bold font-serif-sc text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Globe className="w-5 h-5 text-sky-500" />
-                <span>添加新站点 / 图床</span>
+                <span>添加新书签</span>
               </h3>
               <button
                 onClick={() => setIsModalOpen(false)}

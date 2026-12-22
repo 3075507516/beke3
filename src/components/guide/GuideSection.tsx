@@ -8,6 +8,7 @@ import {
   Upload,
   CheckCircle,
   Copy,
+  ChevronDown,
   ChevronRight,
   ExternalLink,
   Layers,
@@ -23,6 +24,7 @@ export const GuideSection: React.FC = () => {
   const tx = (source: string) => translateInline(locale, source);
   const [activePlatform, setActivePlatform] = useState<'cf' | 'zip' | 'tencent' | 'aliyun'>('cf');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [dockerGuideOpen, setDockerGuideOpen] = useState(false);
 
   const copyToClipboard = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
@@ -44,13 +46,13 @@ export const GuideSection: React.FC = () => {
 
       <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2" aria-label="功能使用说明">
         {[
-          ['登录与注册', '支持用户名密码注册及邮箱验证码注册；忘记密码可用注册邮箱验证码重置。管理员登录依赖服务端 ADMIN_PASSWORD 与 ADMIN_SESSION_SECRET。纯静态托管没有后端 API，不能提供真实账户与鉴权。'],
+          ['登录与注册', '支持用户名密码注册及邮箱验证码注册；忘记密码可用注册邮箱验证码重置。管理员登录只需设置服务端 ADMIN_PASSWORD 即可直接登录；ADMIN_SESSION_SECRET 仅作为可选的独立 HMAC 会话签名密钥。纯静态托管没有后端 API，不能提供真实账户与鉴权。'],
           ['设置、主题、字体与夜间模式', '设置区可调整主题配色、背景、透明卡片、6 种全局按键风格、文字大小（小/标准/大/特大）以及设置区右侧「夜间模式」切换按键；提供预置主题和安全的主题 JSON 导入。默认字体、楷书、幼圆、秦篆可切换；自定义字体保存在本机 IndexedDB，并可尝试上传到对象存储以便跨设备使用。'],
           ['博客、书籍、相册与影音', '已发布博客、书架、照片与媒体目录通过全栈后端同步；附件本体需 R2 或兼容对象存储。相册优先加载缩略图，原图按需打开。仅前端静态部署不具备这些服务端同步和上传能力。'],
           ['商品商城、订单与订单回收站', '管理员可维护商品目录，访客可按站点配置浏览并下单；支付及订单状态更新需要部署对应服务端 API 和支付网关凭据。订单可先移入回收站；在回收站可逐笔恢复或永久删除，也可勾选多笔批量删除。永久删除不可恢复，支付审计记录仍保留。'],
           ['邮件中枢与同步记事本', '邮件中枢提供发信配置、收信/邮件查看等能力，验证码及业务邮件需要服务端环境变量与邮件供应商配置。同步记事本仅管理员会话可读写，保存到 D1；支持多条文字及图片 URL，图片上传依赖对象存储。'],
-          ['站长对话板、网站与图床', '登录用户可在设置区与站长进行持久对话，消息保存在服务端数据库；支持文字、图片和常见文件附件（单个附件最多 20 MiB，每条消息最多 5 个，合计最多 25 MiB）。图片/文件先上传到已配置的持久对象存储，再以链接发送；若上传只能保存到本机缓存，不能作为跨设备附件发送。网站/图床区用于管理和浏览网址、书签；图床上传和跨设备文件读取依赖后端与对象存储。'],
-          ['其它文件与网站书签高级功能', '网站与图床中心右侧的「其它文件区」支持上传/下载 APK、压缩包等任意文件，完整保留原文件名与格式、展示各格式示意图并支持在线「改名」；带 4 种视图、搜索、批量打包删除（同步删除存储桶原文件）和「非管理员可见」开关。网站书签支持搜索、正/倒序排序、批量选择后「批量获取 Logo」与「一键去除 Logo」，开启「显示 Logo」后 Logo 铺满整张海报画幅。'],
+          ['站长对话板与网站书签', '登录用户可在设置区与站长进行持久对话，消息保存在服务端数据库；支持文字、图片和常见文件附件（单个附件最多 20 MiB，每条消息最多 5 个，合计最多 25 MiB）。图片/文件先上传到已配置的持久对象存储，再以链接发送；若上传只能保存到本机缓存，不能作为跨设备附件发送。网站书签区用于管理和浏览网址、书签，支持修改每条网址的自定义说明。'],
+          ['其它文件与网站书签高级功能', '网站书签右侧的「其它文件区」支持上传/下载 APK、压缩包等任意文件，完整保留原文件名与格式、展示各格式示意图与 MIME 属性并支持在线「改名」；带 4 种视图、搜索、批量打包删除（同步删除存储桶原文件）和「非管理员可见」开关。网站书签支持搜索、正/倒序排序、修改自定义说明、批量选择后「批量获取 Logo」与「一键去除 Logo」，开启「显示 Logo」后 Logo 铺满整张海报画幅。'],
           ['Docker 工作流、Cloady.io 拉取与独角鲸部署', '仓库内置 .github/workflows/docker-publish.yml 已移除易失败的 GHA 缓存并修复推送判断：在 GitHub 仓库 Actions 运行工作流即可自动构建并生成完整可复制的 docker pull / docker run / docker build / docker compose 部署命令及全小写镜像名。Cloady.io / 独角鲸拉取需确保镜像在 GitHub Packages 为 Public、仓库开启 Read and write、端口 80、挂载 /app/.data。'],
           ['备份、支付、VPS 独立服务器与部署', 'WebDAV 备份适合小型结构化内容。Cloudflare Pages 全栈需 Functions、D1（DB）及按需 R2/KV；独立 VPS 服务器或独角鲸等容器平台可直接运行内置 Docker 镜像（端口 80，持久目录 /app/.data），内置 SQLite+R2 兼容层零外部绑定即可全栈运行。'],
         ].map(([title, body]) => <details key={title} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -60,17 +62,31 @@ export const GuideSection: React.FC = () => {
       </section>
 
       {/* Dedicated Prominent Cards: Docker Workflow + Cloady.io Fix + VPS & 独角鲸 Platform Deployment */}
-      <section className="rounded-3xl border border-emerald-200/80 bg-white p-5 sm:p-6 shadow-sm dark:border-emerald-900/50 dark:bg-slate-900 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-          <h3 className="text-base font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+      <section className="rounded-3xl border border-emerald-200/80 bg-white shadow-sm dark:border-emerald-900/50 dark:bg-slate-900 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setDockerGuideOpen(prev => !prev)}
+          aria-expanded={dockerGuideOpen}
+          className="w-full flex flex-wrap items-center justify-between gap-2 px-5 py-4 sm:px-6 text-left hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 transition cursor-pointer"
+        >
+          <h3 className="text-base font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2 min-w-0">
             <Server className="w-5 h-5 text-emerald-500 shrink-0" />
             <span>Docker 工作流运行、Cloady.io 拉取排错、VPS 与「独角鲸」等小型容器平台详细部署指南</span>
           </h3>
-          <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-            全栈容器化 · 一键粘贴镜像部署
-          </span>
-        </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+              {dockerGuideOpen ? '点击收起' : '点击展开'}
+            </span>
+            {dockerGuideOpen ? (
+              <ChevronDown className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            )}
+          </div>
+        </button>
 
+        {dockerGuideOpen && (
+        <div className="px-5 pb-5 sm:px-6 sm:pb-6 pt-1 border-t border-slate-100 dark:border-slate-800 space-y-5">
         {/* 1. Docker Workflow & Supported Platforms */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-2.5">
@@ -147,9 +163,9 @@ export const GuideSection: React.FC = () => {
                 <div>PORT=80</div>
                 <div>ADMIN_USERNAME=fox</div>
                 <div>ADMIN_PASSWORD=你自己设置的至少6位管理员密码</div>
-                <div>ADMIN_SESSION_SECRET=不少于32位随机字母数字字符串</div>
+                <div># 可选：ADMIN_SESSION_SECRET=独立HMAC会话签名密钥（不填也可正常登录）</div>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">注：如需启用邮件或支付宝/微信支付，同处继续追加 <code>MAIL_PROVIDER</code>、<code>RESEND_API_KEY</code>、<code>ALIPAY_*</code> 等变量即可。</p>
+              <p className="mt-1 text-[11px] text-slate-500">注：<code>ADMIN_PASSWORD</code> 即为后台登入密码；<code>ADMIN_SESSION_SECRET</code> 仅为可选项。如需启用邮件或支付宝/微信支付，同处继续追加 <code>MAIL_PROVIDER</code>、<code>RESEND_API_KEY</code>、<code>ALIPAY_*</code> 等变量即可。</p>
             </li>
             <li><b>启动与绑定域名：</b>点击 <b>部署 / 启动容器</b>，等待状态变为 <code>Running</code> 后打开平台分配的域名即可正常登录 <code>fox</code> 管理员并永久保存数据！</li>
           </ol>
@@ -181,14 +197,14 @@ export const GuideSection: React.FC = () => {
                 <div>  -v /opt/fox3-data:/app/.data \</div>
                 <div>  -e ADMIN_USERNAME=fox \</div>
                 <div>  -e ADMIN_PASSWORD="你的管理员密码" \</div>
-                <div>  -e ADMIN_SESSION_SECRET="请替换为至少32位高强度随机字符串12345678" \</div>
                 <div>  ghcr.io/你的小写用户名/fox3:latest</div>
               </div>
+              <p className="mt-1 text-[11px] text-slate-500">提示：<code>-e ADMIN_SESSION_SECRET="..."</code> 仅为可选项，不填也可直接用 <code>ADMIN_PASSWORD</code> 正常登录。</p>
             </li>
             <li><b>方式 B — 直接在 VPS 源码构建运行：</b>
               <div className="mt-1 p-2.5 rounded-xl bg-slate-950 text-slate-200 font-mono text-[11px] space-y-0.5 break-all">
                 <div>git clone https://github.com/你的用户名/fox3.git &amp;&amp; cd fox3</div>
-                <div>export ADMIN_PASSWORD="你的密码" ADMIN_SESSION_SECRET="至少32位随机密钥..."</div>
+                <div>export ADMIN_PASSWORD="你的密码"</div>
                 <div>docker compose up -d --build</div>
               </div>
             </li>
@@ -206,6 +222,8 @@ export const GuideSection: React.FC = () => {
             </li>
           </ol>
         </div>
+        </div>
+        )}
       </section>
       <details className="min-w-0 rounded-2xl border border-slate-200 dark:border-slate-800">
         <summary className="cursor-pointer px-4 py-3 font-semibold">旧版部署、存储额度与服务端配置详解（展开查看）</summary>
@@ -466,7 +484,7 @@ export const GuideSection: React.FC = () => {
                 <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                   <div>
                     <code className="text-rose-500 font-mono font-bold">ADMIN_SESSION_SECRET</code>
-                    <span className="text-slate-500 dark:text-slate-400 ml-2">必须独立配置至少 32 个字符的高熵随机会话签名 Secret；此项不是登录密码，不能用 ADMIN_PASSWORD 替代</span>
+                    <span className="text-slate-500 dark:text-slate-400 ml-2"><b>（可选）</b>独立 HMAC 会话签名密钥；不设置时系统会基于 <code>ADMIN_PASSWORD</code> 自动派生安全签名密钥，无需此项也能正常登录</span>
                   </div>
                 </div>
               </div>
@@ -671,7 +689,8 @@ export const GuideSection: React.FC = () => {
             <div className="p-3 bg-slate-950 text-slate-200 rounded-xl text-xs font-mono space-y-1">
               <p># 克隆仓库并启动全栈容器（内置持久化 /app/.data）</p>
               <p>git clone &lt;repo-url&gt; &amp;&amp; cd fox3</p>
-              <p>ADMIN_PASSWORD="你的密码" ADMIN_SESSION_SECRET="至少32位随机字符..." docker compose up -d --build</p>
+              <p>ADMIN_PASSWORD="你的密码" docker compose up -d --build</p>
+              <p># 如需独立会话签名密钥，可额外追加 ADMIN_SESSION_SECRET（可选）</p>
               <p># 访问 http://&lt;你的VPS_IP&gt;:8080 即可使用</p>
             </div>
           </div>

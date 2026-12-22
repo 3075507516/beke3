@@ -241,7 +241,6 @@ jobs:
             echo "  -v /opt/fox3-data:/app/.data \\"
             echo "  -e ADMIN_USERNAME=fox \\"
             echo "  -e ADMIN_PASSWORD=\"请修改为至少6位管理员密码\" \\"
-            echo "  -e ADMIN_SESSION_SECRET=\"请修改为至少32位随机密钥1234567890abcdef\" \\"
             echo "  ${PULL_IMAGE}"
             echo '```'
 
@@ -256,7 +255,6 @@ jobs:
               echo "  -v /opt/fox3-data:/app/.data \\"
               echo "  -e ADMIN_USERNAME=fox \\"
               echo "  -e ADMIN_PASSWORD=\"请修改为至少6位管理员密码\" \\"
-              echo "  -e ADMIN_SESSION_SECRET=\"请修改为至少32位随机密钥1234567890abcdef\" \\"
               echo "  ${DOCKERHUB_IMAGE}"
               echo '```'
             fi
@@ -272,14 +270,12 @@ jobs:
             echo "  -v /opt/fox3-data:/app/.data \\"
             echo "  -e ADMIN_USERNAME=fox \\"
             echo "  -e ADMIN_PASSWORD=\"请修改为至少6位管理员密码\" \\"
-            echo "  -e ADMIN_SESSION_SECRET=\"请修改为至少32位随机密钥1234567890abcdef\" \\"
             echo "  fox3:latest"
             echo '```'
             echo ""
             echo "### 4. Docker Compose 一键编排启动命令"
             echo '```bash'
             echo "ADMIN_PASSWORD=\"请修改为至少6位管理员密码\" \\"
-            echo "ADMIN_SESSION_SECRET=\"请修改为至少32位随机密钥1234567890abcdef\" \\"
             echo "docker compose up -d --build"
             echo '```'
             echo ""
@@ -287,7 +283,7 @@ jobs:
             echo "1. **公开镜像权限（最重要！）**：首次推送到 \`ghcr.io\` 时仓库包默认为 **Private（私有）**，外部平台会报错 \`pull access denied\`。请打开 GitHub 个人主页 → **Packages** → 点击对应镜像包 → **Package settings** → **Change visibility** → 改为 **Public（公开）**。"
             echo "2. **容器端口**：填写 \`80\`（内置健康检查路径 \`/api/health\`）。"
             echo "3. **数据持久化挂载目录**：将持久卷挂载到 \`/app/.data\`。"
-            echo "4. **必需环境变量**：\`ADMIN_USERNAME=fox\`、\`ADMIN_PASSWORD=<至少6位密码>\`、\`ADMIN_SESSION_SECRET=<至少32位随机字符>\`。"
+            echo "4. **环境变量**：必填 \`ADMIN_USERNAME=fox\`、\`ADMIN_PASSWORD=<至少6位密码>\`；\`ADMIN_SESSION_SECRET\` 仅为可选的独立 HMAC 会话签名密钥。"
           } > "$SUMMARY_TMP"
 
           cat "$SUMMARY_TMP"
