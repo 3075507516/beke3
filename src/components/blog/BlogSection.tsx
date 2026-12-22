@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Post, ViewMode } from '../../types';
 import { SafeImage } from '../common/SafeImage';
+import { downloadPostAsTxt, extractPostMediaUrls } from '../../utils/blogExport';
 import {
   Search,
   Tag,
@@ -35,7 +36,7 @@ import {
  * - Unordered lists: - item, * item
  * - Standard paragraphs with bolding (**text**)
  */
-const renderMarkdownContent = (content: string) => {
+export const renderMarkdownContent = (content: string) => {
   if (!content) return null;
 
   const lines = content.split('\n');
@@ -153,17 +154,6 @@ const renderMarkdownContent = (content: string) => {
   return elements;
 };
 
-
-const extractPostMediaUrls = (post?: Partial<Post> | null): string[] => {
-  if (!post) return [];
-  const urls: string[] = [];
-  if (post.cover) urls.push(post.cover);
-  const content = post.content || '';
-  for (const match of content.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)) {
-    if (match[1]) urls.push(match[1].trim());
-  }
-  return Array.from(new Set(urls.filter(Boolean)));
-};
 
 export const BlogSection: React.FC = () => {
   const { posts, setPosts, photos, currentUser, uploadFile, deleteUploadedFiles, viewModes, setViewMode, systemSettings, deviceMode } = useApp();
@@ -427,7 +417,30 @@ export const BlogSection: React.FC = () => {
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadPostAsTxt(activePost)}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/30 transition"
+                  title="下载为 TXT 文件"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>下载 TXT</span>
+                </button>
+                {canEditPost(activePost) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPost(activePost);
+                      setIsEditing(true);
+                    }}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-950/70 transition"
+                    title="编辑文章"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>编辑</span>
+                  </button>
+                )}
                 <button
                   onClick={e => handleLike(activePost.id, e)}
                   className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition"
@@ -687,8 +700,19 @@ export const BlogSection: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-4 shrink-0 text-xs text-slate-400">
+                <div className="flex items-center gap-3 shrink-0 text-xs text-slate-400">
                   <span className="hidden sm:inline font-mono">{new Date(post.createdAt).toLocaleDateString()}</span>
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      downloadPostAsTxt(post);
+                    }}
+                    title="下载为 TXT 文件"
+                    className="p-1 hover:text-sky-500"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     onClick={e => handleBookmark(post.id, e)}
                     className="p-1 hover:text-amber-500"
@@ -798,6 +822,17 @@ export const BlogSection: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      downloadPostAsTxt(post);
+                    }}
+                    title="下载为 TXT 文件"
+                    className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-sky-500"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
                   {canEditPost(post) && (
                     <button
                       onClick={e => {

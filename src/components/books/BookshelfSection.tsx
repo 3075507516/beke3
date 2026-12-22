@@ -4,7 +4,18 @@ import { Book, ViewMode } from '../../types';
 import { SafeImage } from '../common/SafeImage';
 import JSZip from 'jszip';
 import { parseEpubFile } from '../../utils/epubReader';
-import { getFileFromIndexedDB } from '../../utils/storage';
+import { getFileFromIndexedDB, resolveFileUrl } from '../../utils/storage';
+import {
+  buildApiDownloadUrl,
+  formatFileSizeLabel,
+  getFileExtensionUpper,
+  getFormatDescription,
+  inferMimeFromExt,
+  MIME_TO_EXT,
+  resolveDisplayFileMeta,
+  safeDecodeFilename,
+  splitFilenameParts,
+} from '../../utils/fileMeta';
 import {
   BookOpen,
   Plus,
@@ -24,25 +35,22 @@ import {
   FileText,
   FileCode,
   Pencil,
+  Check,
 } from 'lucide-react';
 
-const formatFileSize = (bytes: number) => {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KiB (${bytes.toLocaleString()} B)`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB (${bytes.toLocaleString()} B)`;
+const formatFileSize = (bytes: number) => formatFileSizeLabel(bytes);
+
+const getBookMeta = (book: Book) => {
+  return resolveDisplayFileMeta({
+    displayFilename: book.displayFilename,
+    title: book.title,
+    description: book.description,
+    format: book.format,
+    fileUrl: book.fileUrl,
+  });
 };
-const bookOriginalFilename = (book: Book) => {
-  if (book.displayFilename?.trim()) return book.displayFilename.trim();
-  const fromDescription = book.description?.match(/原文件名[：:]\s*(.+?)(?:\s+\(\d+(?:\.\d+)?\s*(?:KB|KiB|MB|MiB|B)\))?$/i)?.[1]?.trim();
-  const candidate = fromDescription || book.title;
-  if (/\.[a-z0-9]{1,8}$/i.test(candidate)) return candidate;
-  const titleFilename = candidate.match(/^(.+?\.[a-z0-9]{1,8})(?:\s+\(.+\))?$/i)?.[1];
-  if (titleFilename) return titleFilename;
-  const base = candidate.replace(/\.[^.\s]+$/, '');
-  const extension = String(book.format || 'txt').toLowerCase();
-  return `${base}.${extension}`;
-};
+
+const bookOriginalFilename = (book: Book) => getBookMeta(book).displayName;
 
 export const BookshelfSection: React.FC = () => {
   const {
@@ -70,11 +78,37 @@ export const BookshelfSection: React.FC = () => {
   const [fontSize, setFontSize] = useState<number>(18);
   const [isUploading, setIsUploading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [resolvedPdfUrl, setResolvedPdfUrl] = useState('');
   const currentViewMode: ViewMode = viewModes['books'] || 'original';
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canManageBook = (book: Book) => currentUser?.role === 'admin' || (Boolean(systemSettings.allowUserMediaManagement) && Boolean(currentUser) && ((Boolean(book.ownerId) && book.ownerId === currentUser?.id) || (!book.ownerId && Boolean(book.ownerUsername) && book.ownerUsername === currentUser?.username)));
   const canUploadBooks = currentUser?.role === 'admin' || (Boolean(currentUser) && Boolean(systemSettings.allowUserMediaManagement));
+
+  useEffect(() => {
+    if (!readingBook || String(getBookMeta(readingBook).extLabel).toUpperCase() !== 'PDF' || !readingBook.fileUrl) {
+      setResolvedPdfUrl('');
+      return;
+    }
+    let cancelled = false;
+    let objectUrl = '';
+    const loadPdf = async () => {
+      try {
+        const resolved = await resolveFileUrl(readingBook.fileUrl);
+        if (resolved.startsWith('blob:')) objectUrl = resolved;
+        if (!cancelled) setResolvedPdfUrl(resolved);
+      } catch {
+        if (!cancelled) setResolvedPdfUrl(readingBook.fileUrl);
+      }
+    };
+    void loadPdf();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [readingBook?.id, readingBook?.fileUrl, readingBook?.format]);
 
   useEffect(() => {
     if (!readingBook || readingBook.content || readingBook.format === 'PDF' || !readingBook.fileUrl) return;
@@ -142,13 +176,21 @@ export const BookshelfSection: React.FC = () => {
       }
 
       try {
-        const extMatch = file.name.match(/\.([a-z0-9]{1,8})$/i);
-        const ext = extMatch ? extMatch[1].toUpperCase() : 'TXT';
-        const format = (['EPUB', 'PDF', 'TXT', 'MOBI', 'AZW3', 'DOCX', 'DOC', 'MD', 'JSON', 'RTF'].includes(ext)
-          ? ext
-          : ext || 'TXT') as any;
-
         const uploaded = await uploadFile(file);
+        const rawOriginalName = safeDecodeFilename(file.name || uploaded.originalName || uploaded.name || `document-${Date.now()}`);
+        const nameExt = getFileExtensionUpper(rawOriginalName);
+        const uploadedExt = uploaded.extension && uploaded.extension !== 'FILE' ? uploaded.extension.toUpperCase() : '';
+        const cleanMime = String(file.type || uploaded.type || '').split(';')[0].trim().toLowerCase();
+        const mimeExt = cleanMime && MIME_TO_EXT[cleanMime] ? MIME_TO_EXT[cleanMime].toUpperCase() : '';
+        const resolvedExt = nameExt || uploadedExt || mimeExt || 'TXT';
+        const finalFilename =
+          splitFilenameParts(rawOriginalName).ext || resolvedExt === 'FILE'
+            ? rawOriginalName
+            : `${rawOriginalName}.${resolvedExt.toLowerCase()}`;
+        const format = resolvedExt as any;
+        const resolvedSize = Number.isFinite(file.size) && file.size > 0 ? file.size : (Number(uploaded.size) || 0);
+        const resolvedMime = inferMimeFromExt(resolvedExt, file.type || uploaded.type);
+        const formatDesc = getFormatDescription(resolvedExt, resolvedMime);
 
         // Extract real text content for preview/reading
         let textContent = '';
@@ -164,7 +206,7 @@ export const BookshelfSection: React.FC = () => {
           }
         }
 
-        if (format === 'TXT' || ext === 'TXT' || ext === 'MD' || ext === 'JSON' || file.type.includes('text')) {
+        if (['TXT', 'MD', 'JSON', 'CSV', 'RTF'].includes(format) || resolvedMime.startsWith('text/')) {
           try {
             const text = await file.text();
             if (text && text.trim().length > 0) {
@@ -176,20 +218,20 @@ export const BookshelfSection: React.FC = () => {
         }
 
         if (!textContent) {
-          textContent = `《${file.name}》\n\n原上传文件名: ${file.name}\n文件格式: [${format}]  实际大小: ${(file.size / 1024 / 1024).toFixed(2)} MB (${file.size.toLocaleString()} 字节)\n上传时间: ${new Date().toLocaleString()}\n上传者: ${currentUser?.username || 'fox'}\n\n【文件在线阅读模式】\n实体数据已成功持久化并映射。您可直接在上方调整字体字号进行全屏沉浸式阅读，或随时点击“下载”获取该文件的原始二进制副本。`;
+          textContent = `《${finalFilename}》\n\n原上传文件名: ${finalFilename}\n文件格式: [${format}] ${formatDesc}\nMIME 类型: ${resolvedMime}\n实际大小: ${formatFileSizeLabel(resolvedSize)} (${resolvedSize.toLocaleString()} 字节)\n上传时间: ${new Date().toLocaleString()}\n上传者: ${currentUser?.username || 'fox'}\n\n【文件在线阅读模式】\n实体数据已成功持久化并映射。您可随时点击“下载”获取与上传完全一致的原文件名与二进制格式副本。`;
         }
 
         const createdBook: Book = {
           id: `book-${Date.now()}-${i}`,
-          title: file.name,
-          displayFilename: file.name,
+          title: finalFilename,
+          displayFilename: finalFilename,
           author: currentUser?.username || 'fox',
           ownerId: currentUser?.id,
           ownerUsername: currentUser?.username,
           format,
-          cover: coverOptions[format] || coverOptions.EPUB,
-          description: `原文件名：${file.name} (${(file.size / 1024).toFixed(1)} KB)`,
-          fileSize: file.size,
+          cover: coverOptions[format] || coverOptions.DOCX || coverOptions.EPUB,
+          description: `原文件名：${finalFilename} (${formatFileSizeLabel(resolvedSize)})`,
+          fileSize: resolvedSize,
           fileUrl: uploaded?.url || '',
           content: textContent,
           progress: 5,
@@ -199,7 +241,7 @@ export const BookshelfSection: React.FC = () => {
 
         newBooks.push(createdBook);
         if (fileList.length > 1) {
-          updateMultiTransferProgress(i + 1, file.name, Math.round(((i + 1) / fileList.length) * 100));
+          updateMultiTransferProgress(i + 1, finalFilename, Math.round(((i + 1) / fileList.length) * 100));
         }
       } catch (err: any) {
         console.error('File upload error for', file.name, err);
@@ -277,25 +319,31 @@ export const BookshelfSection: React.FC = () => {
 
         if (fileData instanceof Blob) {
           zip.file(filename, fileData);
-        } else if (typeof fileData === 'string' && (fileData.startsWith('data:') || fileData.startsWith('http'))) {
+        } else if (
+          typeof fileData === 'string' &&
+          (fileData.startsWith('data:') || fileData.startsWith('http://') || fileData.startsWith('https://') || fileData.startsWith('/'))
+        ) {
           const res = await fetch(fileData);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const b = await res.blob();
           zip.file(filename, b);
         } else {
-          zip.file(filename, book.content || `fox3 电子书: ${book.title}`);
+          zip.file(filename, book.content || `fox3 文档: ${filename}`);
         }
       } catch {
-        zip.file(filename, book.content || `fox3 电子书: ${book.title}`);
+        zip.file(filename, book.content || `fox3 文档: ${filename}`);
       }
-      updateMultiTransferProgress(i + 1, book.title, Math.round(((i + 1) / exportBooks.length) * 95));
+      updateMultiTransferProgress(i + 1, filename, Math.round(((i + 1) / exportBooks.length) * 95));
     }
 
     const content = await zip.generateAsync({ type: 'blob' });
     finishMultiTransfer();
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(content);
+    const zipUrl = URL.createObjectURL(content);
+    link.href = zipUrl;
     link.download = `fox3_books_batch_${Date.now()}.zip`;
     link.click();
+    window.setTimeout(() => URL.revokeObjectURL(zipUrl), 1500);
   };
 
   const handleDeleteBook = (id: string, e: React.MouseEvent) => {
@@ -316,15 +364,37 @@ export const BookshelfSection: React.FC = () => {
     }
   };
 
-  const handleRenameBook = (book: Book, e: React.MouseEvent) => {
+  const startRenameBook = (book: Book, e: React.MouseEvent) => {
     e.stopPropagation();
-    const currentOriginal = bookOriginalFilename(book);
-    const nextName = window.prompt('设置书架显示文件名（不会重命名底层云存储对象）：', currentOriginal)?.trim();
-    if (!nextName) return;
-    const origExtMatch = currentOriginal.match(/(\.[a-z0-9]{1,8})$/i);
-    const fallbackExtension = origExtMatch ? origExtMatch[1].toLowerCase() : `.${String(book.format || 'txt').toLowerCase()}`;
-    const displayFilename = /\.[a-z0-9]{1,8}$/i.test(nextName) ? nextName : `${nextName}${fallbackExtension}`;
-    setBooks(previous => previous.map(item => item.id === book.id && canManageBook(item) ? { ...item, displayFilename, title: displayFilename, updatedAt: Date.now() } : item));
+    if (!canManageBook(book)) return;
+    setRenamingId(book.id);
+    setRenameDraft(bookOriginalFilename(book));
+  };
+
+  const commitRenameBook = (book: Book, e?: React.MouseEvent | React.KeyboardEvent) => {
+    e?.stopPropagation();
+    const cleaned = renameDraft.replace(/[\\/:*?"<>|\r\n]+/g, '_').trim();
+    if (!cleaned) {
+      setRenamingId(null);
+      return;
+    }
+    const origMeta = getBookMeta(book);
+    const origParts = splitFilenameParts(origMeta.displayName);
+    const nextParts = splitFilenameParts(cleaned);
+    const displayFilename = !nextParts.ext && origParts.ext ? `${cleaned}.${origParts.ext}` : cleaned;
+    const nextFormat = getFileExtensionUpper(displayFilename) || origMeta.extLabel || book.format;
+    const nextDescription = `原文件名：${displayFilename} (${formatFileSizeLabel(book.fileSize)})`;
+    setBooks(previous =>
+      previous.map(item =>
+        item.id === book.id && canManageBook(item)
+          ? { ...item, displayFilename, title: displayFilename, format: nextFormat, description: nextDescription, updatedAt: Date.now() }
+          : item
+      )
+    );
+    if (readingBook?.id === book.id) {
+      setReadingBook(prev => prev ? { ...prev, displayFilename, title: displayFilename, format: nextFormat, description: nextDescription } : prev);
+    }
+    setRenamingId(null);
   };
 
   const handleDownload = async (book: Book, e: React.MouseEvent) => {
@@ -338,22 +408,17 @@ export const BookshelfSection: React.FC = () => {
       else updateTransferPercent(p);
     }, 100);
 
+    let temporaryObjectUrl = '';
     try {
-      let downloadUrl = book.fileUrl;
-      // If fileUrl is not available or is an empty/blob URL that expired, synthesize from IndexedDB or content
-      if (!downloadUrl || downloadUrl === '#' || downloadUrl === '') {
+      let downloadUrl = '';
+      if (book.fileUrl && book.fileUrl !== '#') {
+        const resolved = await resolveFileUrl(book.fileUrl);
+        if (resolved.startsWith('blob:')) temporaryObjectUrl = resolved;
+        downloadUrl = buildApiDownloadUrl(resolved, originalFilename);
+      } else {
         const blob = new Blob([book.content || ''], { type: 'text/plain;charset=utf-8' });
-        downloadUrl = URL.createObjectURL(blob);
-      }
-
-      // If it points to an indexedDB key in fileUrl, attempt extraction
-      if (book.fileUrl && book.fileUrl.startsWith('idb_file_')) {
-        const storedBlob = await getFileFromIndexedDB(book.fileUrl);
-        if (storedBlob instanceof Blob) {
-          downloadUrl = URL.createObjectURL(storedBlob);
-        } else if (typeof storedBlob === 'string') {
-          downloadUrl = storedBlob;
-        }
+        temporaryObjectUrl = URL.createObjectURL(blob);
+        downloadUrl = temporaryObjectUrl;
       }
 
       clearInterval(interval);
@@ -362,9 +427,13 @@ export const BookshelfSection: React.FC = () => {
       const link = document.createElement('a');
       link.href = downloadUrl;
       link.download = originalFilename;
+      link.rel = 'noopener noreferrer';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      if (temporaryObjectUrl) {
+        window.setTimeout(() => URL.revokeObjectURL(temporaryObjectUrl), 1500);
+      }
     } catch {
       clearInterval(interval);
       finishTransfer();
@@ -376,6 +445,7 @@ export const BookshelfSection: React.FC = () => {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(fallbackUrl), 1500);
     }
   };
 
@@ -399,10 +469,10 @@ export const BookshelfSection: React.FC = () => {
               </button>
               <div className="min-w-0">
                 <h3 className="text-sm font-bold truncate max-w-xs sm:max-w-md font-serif-sc">
-                  {bookOriginalFilename(readingBook)}
+                  {getBookMeta(readingBook).displayName}
                 </h3>
                 <span className="text-[10px] text-sky-500 font-medium uppercase tracking-wider">
-                  [{readingBook.format}] • {readingBook.author}
+                  [.{getBookMeta(readingBook).extLabel}] • {getBookMeta(readingBook).formatLabel} • {readingBook.author}
                 </span>
               </div>
             </div>
@@ -450,21 +520,21 @@ export const BookshelfSection: React.FC = () => {
           <div className="flex-1 overflow-y-auto p-4 sm:p-8 md:p-12 max-w-4xl mx-auto w-full h-full flex flex-col">
             {loadingRemoteText && <div className="mb-4 rounded-xl bg-sky-50 dark:bg-sky-950/30 p-3 text-sm text-sky-700 dark:text-sky-300">正在从云端读取电子书正文…</div>}
             {remoteTextError && <div className="mb-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-700 dark:text-amber-300">{remoteTextError}</div>}
-            {readingBook.format === 'PDF' && readingBook.fileUrl ? (
+            {getBookMeta(readingBook).extLabel === 'PDF' && (resolvedPdfUrl || readingBook.fileUrl) ? (
               <div className="w-full h-full flex-1 min-h-[550px] flex flex-col rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-white">
                 <iframe
-                  src={`${readingBook.fileUrl}#toolbar=1`}
-                  title={readingBook.title}
+                  src={`${resolvedPdfUrl || readingBook.fileUrl}#toolbar=1`}
+                  title={getBookMeta(readingBook).displayName}
                   className="w-full flex-1 min-h-[550px] border-0"
                 />
               </div>
             ) : (
               <div className="space-y-6">
                 {/* Header info card */}
-                <div className="p-4 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 flex items-center justify-between text-xs text-stone-500">
-                  <div className="flex items-center gap-2">
+                <div className="p-4 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
+                  <div className="flex flex-wrap items-center gap-2">
                     <FileText className="w-4 h-4 text-sky-500" />
-                    <span>正文格式: {readingBook.format}</span>
+                    <span>格式: .{getBookMeta(readingBook).extLabel}（{getBookMeta(readingBook).formatLabel}）</span>
                     <span>•</span>
                     <span>总字符数: {(readingBook.content || '').length} 字</span>
                   </div>
@@ -477,7 +547,7 @@ export const BookshelfSection: React.FC = () => {
                   className="font-serif-sc text-stone-800 dark:text-stone-200 select-text whitespace-pre-wrap leading-relaxed py-2 font-normal"
                 >
                   {readingBook.content ||
-                    `${bookOriginalFilename(readingBook)}\n\n该书籍/文档文件格式为 [${readingBook.format}]，已就绪可供在线阅览。无论在手机端或电脑端均支持全屏沉浸式无干扰阅读体验。`}
+                    `${getBookMeta(readingBook).displayName}\n\n该书籍/文档文件格式为 [.${getBookMeta(readingBook).extLabel}]（${getBookMeta(readingBook).formatLabel}），已就绪可供在线阅览或按原文件名下载。`}
                 </div>
               </div>
             )}
@@ -485,7 +555,7 @@ export const BookshelfSection: React.FC = () => {
 
           {/* Reader Bottom Bar */}
           <div className="safe-bottom px-6 py-2 bg-stone-50 dark:bg-stone-900 border-t border-stone-200 dark:border-stone-800 flex items-center justify-between text-xs text-stone-500">
-            <span>格式: {readingBook.format} • {(readingBook.fileSize / 1024 / 1024).toFixed(2)} MB</span>
+            <span>格式: .{getBookMeta(readingBook).extLabel} • {formatFileSizeLabel(readingBook.fileSize)}</span>
             <span>已读进度: {readingBook.progress || 25}%</span>
           </div>
         </div>
@@ -630,13 +700,15 @@ export const BookshelfSection: React.FC = () => {
       <div className={getLayoutClass()}>
         {books.map(book => {
           const isSelected = selectedIds.includes(book.id);
+          const meta = getBookMeta(book);
+          const isRenaming = renamingId === book.id;
 
           // Small Detail List View
           if (currentViewMode === 'small') {
             return (
               <div
                 key={book.id}
-                onClick={() => setReadingBook(book)}
+                onClick={() => { if (!isRenaming) setReadingBook(book); }}
                 className={`p-3 sm:p-4 rounded-2xl border shadow-sm flex items-center justify-between gap-4 cursor-pointer transition hover:shadow-md ${
                   isSelected ? 'ring-2 ring-sky-500' : ''
                 } ${
@@ -645,7 +717,7 @@ export const BookshelfSection: React.FC = () => {
                     : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800'
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
                   {currentUser?.role === 'admin' && (
                     <button
                       onClick={e => handleToggleSelect(book.id, e)}
@@ -659,19 +731,43 @@ export const BookshelfSection: React.FC = () => {
                     </button>
                   )}
                   <div className="w-12 h-16 rounded-lg overflow-hidden shrink-0">
-                    <SafeImage src={book.cover} alt={book.title} className="w-full h-full object-cover" />
+                    <SafeImage src={book.cover} alt={meta.displayName} className="w-full h-full object-cover" />
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-bold bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400">
-                        {book.format}
-                      </span>
-                      <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">
-                        {bookOriginalFilename(book)}
-                      </h4>
-                    </div>
-                    <p className="text-xs text-slate-400 truncate mt-0.5">{book.author}</p>
-                    <p className="text-[10px] text-slate-400 truncate mt-0.5" title={bookOriginalFilename(book)}>{bookOriginalFilename(book)} · {formatFileSize(book.fileSize)}</p>
+                  <div className="min-w-0 flex-1">
+                    {isRenaming ? (
+                      <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
+                        <input
+                          type="text"
+                          value={renameDraft}
+                          onChange={e => setRenameDraft(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') commitRenameBook(book, e);
+                            if (e.key === 'Escape') { e.stopPropagation(); setRenamingId(null); }
+                          }}
+                          autoFocus
+                          className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-sky-400 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                        />
+                        <button type="button" onClick={e => commitRenameBook(book, e)} className="p-1 rounded-lg bg-sky-500 text-white" title="保存新名称">
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button type="button" onClick={e => { e.stopPropagation(); setRenamingId(null); }} className="p-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200" title="取消">
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-bold bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 shrink-0">
+                            .{meta.extLabel}
+                          </span>
+                          <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate" title={meta.displayName}>
+                            {meta.displayName}
+                          </h4>
+                        </div>
+                        <p className="text-xs text-slate-400 truncate mt-0.5">{meta.formatLabel} · {formatFileSize(book.fileSize)} · {book.author}</p>
+                        <p className="text-[10px] text-slate-400 truncate mt-0.5 font-mono" title={meta.mimeType}>{meta.mimeType}</p>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -679,11 +775,11 @@ export const BookshelfSection: React.FC = () => {
                   <button
                     onClick={e => handleDownload(book, e)}
                     className="p-2 text-slate-400 hover:text-sky-500"
-                    title="下载书籍"
+                    title="按原文件名下载"
                   >
                     <Download className="w-4 h-4" />
                   </button>
-                  {canManageBook(book) && <button onClick={e => handleRenameBook(book, e)} className="p-2 text-slate-400 hover:text-sky-500" title="重命名电子书显示文件名"><Pencil className="w-4 h-4" /></button>}
+                  {canManageBook(book) && !isRenaming && <button onClick={e => startRenameBook(book, e)} className="p-2 text-slate-400 hover:text-sky-500" title="重命名文档显示文件名"><Pencil className="w-4 h-4" /></button>}
                   {canManageBook(book) && (
                     <button
                       onClick={e => handleDeleteBook(book.id, e)}
@@ -703,7 +799,7 @@ export const BookshelfSection: React.FC = () => {
           return (
             <div
               key={book.id}
-              onClick={() => setReadingBook(book)}
+              onClick={() => { if (!isRenaming) setReadingBook(book); }}
               className={`group cursor-pointer rounded-2xl overflow-hidden border shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col justify-between ${
                 isSelected ? 'ring-2 ring-sky-500' : ''
               } ${
@@ -715,22 +811,22 @@ export const BookshelfSection: React.FC = () => {
               <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
                 <SafeImage
                   src={book.cover}
-                  alt={book.title}
+                  alt={meta.displayName}
                   className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                 />
-                <span className="absolute top-2 left-2 px-2 py-0.5 bg-black/70 backdrop-blur-sm text-white text-[10px] font-bold rounded">
-                  {book.format}
+                <span className="absolute top-2 left-2 px-2 py-0.5 bg-black/70 backdrop-blur-sm text-white text-[10px] font-mono font-bold rounded">
+                  .{meta.extLabel}
                 </span>
 
                 <div className="absolute top-2 right-2 flex items-center gap-1">
                   <button
                     onClick={e => handleDownload(book, e)}
                     className="p-1 bg-black/60 hover:bg-sky-600 text-white rounded transition"
-                    title="下载电子书文件"
+                    title="按原文件名下载"
                   >
                     <Download className="w-3.5 h-3.5" />
                   </button>
-                  {canManageBook(book) && <button onClick={e => handleRenameBook(book, e)} className="rounded bg-black/60 p-1 text-white transition hover:bg-sky-600" title="重命名电子书显示文件名"><Pencil className="h-3.5 w-3.5" /></button>}
+                  {canManageBook(book) && !isRenaming && <button onClick={e => startRenameBook(book, e)} className="rounded bg-black/60 p-1 text-white transition hover:bg-sky-600" title="重命名文档显示文件名"><Pencil className="h-3.5 w-3.5" /></button>}
 
                   {canManageBook(book) && (
                     <button
@@ -744,15 +840,37 @@ export const BookshelfSection: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-3">
-                <h4 className="text-xs font-bold font-serif-sc text-slate-800 dark:text-slate-100 truncate group-hover:text-sky-500 transition">
-                  {bookOriginalFilename(book)}
-                </h4>
-                <p className="text-[11px] text-slate-400 truncate mt-0.5">{book.author}</p>
+              <div className="p-3 space-y-1.5">
+                {isRenaming ? (
+                  <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                    <input
+                      type="text"
+                      value={renameDraft}
+                      onChange={e => setRenameDraft(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') commitRenameBook(book, e);
+                        if (e.key === 'Escape') { e.stopPropagation(); setRenamingId(null); }
+                      }}
+                      autoFocus
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-sky-400 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                    />
+                    <button type="button" onClick={e => commitRenameBook(book, e)} className="p-1 rounded-lg bg-sky-500 text-white" title="保存新名称">
+                      <Check className="w-3 h-3" />
+                    </button>
+                    <button type="button" onClick={e => { e.stopPropagation(); setRenamingId(null); }} className="p-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200" title="取消">
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <h4 className="text-xs font-bold font-serif-sc text-slate-800 dark:text-slate-100 truncate group-hover:text-sky-500 transition" title={meta.displayName}>
+                    {meta.displayName}
+                  </h4>
+                )}
+                <p className="text-[11px] text-slate-400 truncate" title={meta.mimeType}>{meta.formatLabel}</p>
 
-                <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
-                  <span title={`${bookOriginalFilename(book)} · ${formatFileSize(book.fileSize)}`}>{bookOriginalFilename(book)} · {formatFileSize(book.fileSize)}</span>
-                  <span className="text-sky-500 font-medium">开始阅读</span>
+                <div className="pt-1 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <span className="font-mono truncate">{formatFileSize(book.fileSize)}</span>
+                  <span className="text-sky-500 font-medium shrink-0">开始阅读</span>
                 </div>
               </div>
             </div>

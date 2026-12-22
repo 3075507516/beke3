@@ -416,7 +416,7 @@ export const SettingsSection: React.FC = () => {
     e.preventDefault();
     const isLocalDevelopment = ['localhost', '127.0.0.1'].includes(window.location.hostname);
     if (!isLocalDevelopment) {
-      setPasswordMsg('生产管理员自行选择至少 6 个字符的登录密码（可为数字或任意字符），仅在 Cloudflare Pages → Settings → Variables and Secrets 设置 ADMIN_PASSWORD 后重新部署即可登录。ADMIN_SESSION_SECRET 仅作为可选的独立 HMAC 会话签名密钥，不是必选项。');
+      setPasswordMsg('生产管理员自行选择至少 6 个字符的登录密码（可为数字或任意字符），仅在 Cloudflare Pages → Settings → Variables and Secrets 设置 ADMIN_PASSWORD 后重新部署即可登录。');
       return;
     }
     if (!newPassword || newPassword !== confirmPassword) {

@@ -46,7 +46,7 @@ export const GuideSection: React.FC = () => {
 
       <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2" aria-label="功能使用说明">
         {[
-          ['登录与注册', '支持用户名密码注册及邮箱验证码注册；忘记密码可用注册邮箱验证码重置。管理员登录只需设置服务端 ADMIN_PASSWORD 即可直接登录；ADMIN_SESSION_SECRET 仅作为可选的独立 HMAC 会话签名密钥。纯静态托管没有后端 API，不能提供真实账户与鉴权。'],
+          ['登录与注册', '支持用户名密码注册及邮箱验证码注册；忘记密码可用注册邮箱验证码重置。管理员登录只需设置服务端 ADMIN_PASSWORD 即可直接登录，无需额外配置其他密钥。纯静态托管没有后端 API，不能提供真实账户与鉴权。'],
           ['设置、主题、字体与夜间模式', '设置区可调整主题配色、背景、透明卡片、6 种全局按键风格、文字大小（小/标准/大/特大）以及设置区右侧「夜间模式」切换按键；提供预置主题和安全的主题 JSON 导入。默认字体、楷书、幼圆、秦篆可切换；自定义字体保存在本机 IndexedDB，并可尝试上传到对象存储以便跨设备使用。'],
           ['博客、书籍、相册与影音', '已发布博客、书架、照片与媒体目录通过全栈后端同步；附件本体需 R2 或兼容对象存储。相册优先加载缩略图，原图按需打开。仅前端静态部署不具备这些服务端同步和上传能力。'],
           ['商品商城、订单与订单回收站', '管理员可维护商品目录，访客可按站点配置浏览并下单；支付及订单状态更新需要部署对应服务端 API 和支付网关凭据。订单可先移入回收站；在回收站可逐笔恢复或永久删除，也可勾选多笔批量删除。永久删除不可恢复，支付审计记录仍保留。'],
@@ -163,9 +163,8 @@ export const GuideSection: React.FC = () => {
                 <div>PORT=80</div>
                 <div>ADMIN_USERNAME=fox</div>
                 <div>ADMIN_PASSWORD=你自己设置的至少6位管理员密码</div>
-                <div># 可选：ADMIN_SESSION_SECRET=独立HMAC会话签名密钥（不填也可正常登录）</div>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">注：<code>ADMIN_PASSWORD</code> 即为后台登入密码；<code>ADMIN_SESSION_SECRET</code> 仅为可选项。如需启用邮件或支付宝/微信支付，同处继续追加 <code>MAIL_PROVIDER</code>、<code>RESEND_API_KEY</code>、<code>ALIPAY_*</code> 等变量即可。</p>
+              <p className="mt-1 text-[11px] text-slate-500">注：<code>ADMIN_PASSWORD</code> 即为后台登入密码，仅需这一项即可顺利登录。如需启用邮件或支付宝/微信支付，同处继续追加 <code>MAIL_PROVIDER</code>、<code>RESEND_API_KEY</code>、<code>ALIPAY_*</code> 等变量即可。</p>
             </li>
             <li><b>启动与绑定域名：</b>点击 <b>部署 / 启动容器</b>，等待状态变为 <code>Running</code> 后打开平台分配的域名即可正常登录 <code>fox</code> 管理员并永久保存数据！</li>
           </ol>
@@ -199,7 +198,7 @@ export const GuideSection: React.FC = () => {
                 <div>  -e ADMIN_PASSWORD="你的管理员密码" \</div>
                 <div>  ghcr.io/你的小写用户名/fox3:latest</div>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">提示：<code>-e ADMIN_SESSION_SECRET="..."</code> 仅为可选项，不填也可直接用 <code>ADMIN_PASSWORD</code> 正常登录。</p>
+              <p className="mt-1 text-[11px] text-slate-500">提示：仅需设置 <code>ADMIN_PASSWORD</code> 即可直接登录后台，无需配置任何额外会话密钥。</p>
             </li>
             <li><b>方式 B — 直接在 VPS 源码构建运行：</b>
               <div className="mt-1 p-2.5 rounded-xl bg-slate-950 text-slate-200 font-mono text-[11px] space-y-0.5 break-all">
@@ -478,13 +477,7 @@ export const GuideSection: React.FC = () => {
                 <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                   <div>
                     <code className="text-rose-500 font-mono font-bold">ADMIN_PASSWORD</code>
-                    <span className="text-slate-500 dark:text-slate-400 ml-2">管理员自选的生产登录密码（至少 6 个字符，可用纯数字或其他字符）；仅在 Cloudflare Pages Secret 中修改，未配置时管理员登录会被拒绝</span>
-                  </div>
-                </div>
-                <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
-                  <div>
-                    <code className="text-rose-500 font-mono font-bold">ADMIN_SESSION_SECRET</code>
-                    <span className="text-slate-500 dark:text-slate-400 ml-2"><b>（可选）</b>独立 HMAC 会话签名密钥；不设置时系统会基于 <code>ADMIN_PASSWORD</code> 自动派生安全签名密钥，无需此项也能正常登录</span>
+                    <span className="text-slate-500 dark:text-slate-400 ml-2">管理员自选的生产登录密码（至少 6 个字符，可用纯数字或其他字符）；仅在 Cloudflare Pages Secret 中设置这一项即可顺利登录，无需额外密钥</span>
                   </div>
                 </div>
               </div>
@@ -690,7 +683,6 @@ export const GuideSection: React.FC = () => {
               <p># 克隆仓库并启动全栈容器（内置持久化 /app/.data）</p>
               <p>git clone &lt;repo-url&gt; &amp;&amp; cd fox3</p>
               <p>ADMIN_PASSWORD="你的密码" docker compose up -d --build</p>
-              <p># 如需独立会话签名密钥，可额外追加 ADMIN_SESSION_SECRET（可选）</p>
               <p># 访问 http://&lt;你的VPS_IP&gt;:8080 即可使用</p>
             </div>
           </div>

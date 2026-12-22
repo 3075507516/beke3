@@ -596,7 +596,6 @@ async function seedDefaultSiteContent(d1: ReturnType<typeof createD1DatabaseShim
 }
 
 let cachedRuntimeEnv: Record<string, any> | null = null;
-const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
 export async function getRuntimeEnv(): Promise<Record<string, any>> {
   if (cachedRuntimeEnv) {
@@ -663,17 +662,8 @@ export async function getRuntimeEnv(): Promise<Record<string, any>> {
 }
 
 function buildEnvView(DB: any, R2_BUCKET: any, KV: any): Record<string, any> {
-  const configuredSessionSecret = String(process.env.ADMIN_SESSION_SECRET || '').trim();
-  const configuredAdminPassword = String(process.env.ADMIN_PASSWORD || '');
-  const sessionSecret = configuredSessionSecret.length >= 16
-    ? configuredSessionSecret
-    : configuredAdminPassword.length >= 6
-      ? ''
-      : EPHEMERAL_SESSION_SECRET;
-
   return {
     ...process.env,
-    ADMIN_SESSION_SECRET: sessionSecret,
     DB,
     D1: DB,
     DATABASE: DB,

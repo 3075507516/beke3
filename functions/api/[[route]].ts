@@ -61,7 +61,6 @@ interface Env {
   IMAP_USER?: string;
   IMAP_PASS?: string;
   IMAP_TLS?: string;
-  ADMIN_SESSION_SECRET?: string;
   VERIFY_CODE_LENGTH?: string;
   VERIFY_EMAIL_SUBJECT?: string;
   VERIFY_EMAIL_TEMPLATE?: string;
@@ -305,14 +304,7 @@ function getConfiguredAdminPassword(env: any): string {
   return password.length < 6 ? '' : password;
 }
 
-function getAdminSessionSecret(env: any): string {
-  const configuredSecret = String(env.ADMIN_SESSION_SECRET || '').trim();
-  return configuredSecret.length >= 16 ? configuredSecret : '';
-}
-
 async function resolveEffectiveSessionSecret(env: any): Promise<string> {
-  const explicitSecret = getAdminSessionSecret(env);
-  if (explicitSecret) return explicitSecret;
   const adminPassword = getConfiguredAdminPassword(env);
   if (!adminPassword) return '';
   const digest = new Uint8Array(
@@ -1010,9 +1002,7 @@ export const onRequest = async (context: any) => {
         success: true,
         adminUsername: defaultAdminName,
         isCustomPasswordConfigured: hasConfiguredPassword,
-        isSessionSecretConfigured: Boolean(getAdminSessionSecret(env)),
-        isSessionSecretOptional: true,
-        isSessionReady: Boolean(getAdminSessionSecret(env) || hasConfiguredPassword),
+        isSessionReady: hasConfiguredPassword,
         singleAdminEnforced: true,
         message: `单一管理员唯一性已生效，仅允许唯一超级管理员【${defaultAdminName}】`,
       }), {
@@ -1134,7 +1124,7 @@ export const onRequest = async (context: any) => {
             if (userRow.status !== 'active') return new Response(JSON.stringify({ success: false, authenticated: false, message: '该账户已停用，请联系管理员' }), { status: 403, headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' } });
             if (await verifyUserPassword(env.DB, userRow, inputPass)) {
               const userSessionToken = await createUserSessionToken(env, String(userRow.id));
-              if (!userSessionToken) return Response.json({ success: false, authenticated: false, message: '用户云端同步会话不可用，请先在后台设置 ADMIN_PASSWORD 或可选的 ADMIN_SESSION_SECRET' }, { status: 503, headers });
+              if (!userSessionToken) return Response.json({ success: false, authenticated: false, message: '用户云端同步会话不可用，请先在后台设置 ADMIN_PASSWORD（至少 6 位）' }, { status: 503, headers });
               return new Response(JSON.stringify({
                 success: true,
                 authenticated: true,
@@ -2327,10 +2317,12 @@ export const onRequest = async (context: any) => {
         });
       }
       if (file.size > maxUploadBytes) return Response.json({ success: false, error: '该文件需通过 R2 分块上传；请检查前端版本及 R2_BUCKET 绑定' }, { status: 413, headers });
+      const rawEncodedOriginalName = String(formData.get('originalNameEncoded') || '').trim();
       const rawSubmittedOriginalName = String(formData.get('originalName') || '').trim();
       const rawSubmittedType = String(formData.get('fileType') || '').trim();
-      const resolvedOriginalName = safeDecodeFilename(rawSubmittedOriginalName || file.name || 'upload.bin').slice(0, 240) || 'upload.bin';
-      const contentType = inferMimeTypeFromFilename(resolvedOriginalName, file.type || rawSubmittedType);
+      const decodedFromEncodedField = rawEncodedOriginalName ? safeDecodeFilename(rawEncodedOriginalName) : '';
+      const resolvedOriginalName = safeDecodeFilename(decodedFromEncodedField || rawSubmittedOriginalName || file.name || 'upload.bin').slice(0, 240) || 'upload.bin';
+      const contentType = inferMimeTypeFromFilename(resolvedOriginalName, rawSubmittedType || file.type);
       const blockedExtPattern = /\.(html?|xhtml|svg|xml|js|mjs|cjs|wasm|php|phtml|exe|dll|bat|cmd|sh)$/i;
       const blockedMimePattern = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|application\/(javascript|ecmascript|wasm|x-msdownload)|text\/javascript)/i;
       if (blockedExtPattern.test(file.name) || blockedExtPattern.test(resolvedOriginalName) || blockedMimePattern.test(file.type) || blockedMimePattern.test(contentType)) {
@@ -2353,10 +2345,15 @@ export const onRequest = async (context: any) => {
       const ownerId = uploadIsAdmin ? 'admin' : (uploadUser?.id || 'public');
       let storedTarget = 'none';
 
+      // Buffer files <= 25 MiB once so R2/External/D1/KV/Memory fallback never hits a disturbed stream.
+      const shouldBufferOnce = file.size <= 25 * 1024 * 1024;
+      const bufferedBytes = shouldBufferOnce ? new Uint8Array(await file.arrayBuffer()) : null;
+      const getUploadBody = () => (bufferedBytes ? bufferedBytes.slice() : file.stream());
+
       // If admin explicitly prefers the configured external bucket, try external store first.
       if (preferExternal && externalObjectStore) {
         try {
-          await putExternalObject(externalObjectStore, key, file.stream(), contentType, resolvedOriginalName);
+          await putExternalObject(externalObjectStore, key, getUploadBody() as any, contentType, resolvedOriginalName);
           storedTarget = externalObjectStore.provider;
         } catch (externalErr) {
           console.warn(`[fox3] Preferred ${externalObjectStore.provider.toUpperCase()} upload failed; falling back:`, externalErr);
@@ -2366,13 +2363,15 @@ export const onRequest = async (context: any) => {
       // 1. Primary: Cloudflare R2 Storage
       if (storedTarget === 'none' && primaryBucket) {
         try {
-          await primaryBucket.put(key, file.stream(), {
+          await primaryBucket.put(key, getUploadBody(), {
             httpMetadata: {
               contentType,
               contentDisposition: buildSafeContentDisposition('inline', resolvedOriginalName),
             },
             customMetadata: {
               originalName: encodeURIComponent(resolvedOriginalName),
+              extension: extractFileExt(resolvedOriginalName).toUpperCase() || 'FILE',
+              contentType,
               uploadedAt: String(Date.now()),
               uploadedBy: ownerId,
             }
@@ -2386,7 +2385,7 @@ export const onRequest = async (context: any) => {
       // 2. Secondary object storage: External S3 / R2 / B2 / COS / OSS via saved config or env secrets.
       if (storedTarget === 'none' && externalObjectStore) {
         try {
-          await putExternalObject(externalObjectStore, key, file.stream(), contentType, resolvedOriginalName);
+          await putExternalObject(externalObjectStore, key, getUploadBody() as any, contentType, resolvedOriginalName);
           storedTarget = externalObjectStore.provider;
         } catch (externalErr) {
           console.warn(`[fox3] ${externalObjectStore.provider.toUpperCase()} upload failed; trying bounded fallback:`, externalErr);
@@ -2396,8 +2395,8 @@ export const onRequest = async (context: any) => {
       // Convert file buffer to base64 if needed for D1/KV/Memory
       let base64Data = '';
       if (storedTarget === 'none' && (canUseD1Fallback || canUseKvFallback || canUseMemoryFallback)) {
-        const arrayBuf = await file.arrayBuffer();
-        base64Data = uint8ArrayToBase64(new Uint8Array(arrayBuf));
+        const bytes = bufferedBytes ?? new Uint8Array(await file.arrayBuffer());
+        base64Data = uint8ArrayToBase64(bytes);
       }
 
       // 3. Cloudflare D1 SQLite database (fox3_files table), limited to 1 MiB.
@@ -2499,7 +2498,19 @@ export const onRequest = async (context: any) => {
           if (!env.DB) return Response.json({ success: false, error: '未绑定 R2 Bucket，也没有 D1 可列举回退文件' }, { status: 503, headers });
           let rows: any[] = [];
           try { const result = await env.DB.prepare('SELECT key,name,size,type,uploadedAt FROM fox3_files ORDER BY uploadedAt DESC LIMIT 500').all(); rows = result?.results || []; } catch {}
-          const objects = rows.map((row: any) => ({ key: String(row.key), name: String(row.name || row.key), size: Number(row.size || 0), uploadedAt: Number(row.uploadedAt || 0), contentType: String(row.type || 'application/octet-stream'), url: `/api/files/${encodeURIComponent(String(row.key))}` }));
+          const objects = rows.map((row: any) => {
+            const decodedName = safeDecodeFilename(String(row.name || row.key));
+            return {
+              key: String(row.key),
+              name: decodedName,
+              originalName: decodedName,
+              extension: extractFileExt(decodedName).toUpperCase() || 'FILE',
+              size: Number(row.size || 0),
+              uploadedAt: Number(row.uploadedAt || 0),
+              contentType: inferMimeTypeFromFilename(decodedName, String(row.type || '')),
+              url: `/api/files/${encodeURIComponent(String(row.key))}`,
+            };
+          });
           return Response.json({ success: true, objects, truncated: false, cursor: null }, { headers: { ...Object.fromEntries(headers.entries()), 'Cache-Control': 'no-store' } });
         }
         return Response.json({ success: true, provider: 'none', r2Bytes: 0, r2Files: 0, d1FallbackBytes, d1FallbackFiles, exact: true,
@@ -2510,10 +2521,17 @@ export const onRequest = async (context: any) => {
         const result = await bucket.list({ limit: 100, ...(cursor ? { cursor } : {}) });
         const objects = (result.objects || []).map((object: any) => {
           const encoded = object.customMetadata?.originalName;
-          let originalName = String(encoded || object.key);
-          try { originalName = decodeURIComponent(originalName); } catch {}
-          return { key: String(object.key), name: originalName, size: Number(object.size || 0), uploadedAt: object.uploaded?.getTime?.() || null,
-            contentType: String(object.httpMetadata?.contentType || 'application/octet-stream'), url: `/api/files/${encodeURIComponent(String(object.key))}` };
+          const originalName = safeDecodeFilename(String(encoded || object.key)) || String(object.key);
+          return {
+            key: String(object.key),
+            name: originalName,
+            originalName,
+            extension: String(object.customMetadata?.extension || extractFileExt(originalName).toUpperCase() || 'FILE'),
+            size: Number(object.size || 0),
+            uploadedAt: object.uploaded?.getTime?.() || null,
+            contentType: inferMimeTypeFromFilename(originalName, String(object.httpMetadata?.contentType || object.customMetadata?.contentType || '')),
+            url: `/api/files/${encodeURIComponent(String(object.key))}`,
+          };
         });
         return Response.json({ success: true, objects, truncated: Boolean(result.truncated), cursor: result.truncated ? result.cursor : null }, { headers: { ...Object.fromEntries(headers.entries()), 'Cache-Control': 'no-store' } });
       }
@@ -2926,12 +2944,11 @@ export const onRequest = async (context: any) => {
       }
       const responseHeaders = new Headers(headers);
       applyFileSafetyHeaders(responseHeaders);
-      responseHeaders.set('Content-Type', fileMeta.type || 'application/octet-stream');
+      const resolvedMemName = requestedFilename || safeDecodeFilename(String(fileMeta.name || key));
+      responseHeaders.set('Content-Type', inferMimeTypeFromFilename(resolvedMemName, String(fileMeta.type || '')));
       responseHeaders.set('Content-Length', String(len));
       responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
-      if (isDownload) {
-        responseHeaders.set('Content-Disposition', buildContentDisposition(String(fileMeta.name || key)));
-      }
+      responseHeaders.set('Content-Disposition', buildContentDisposition(String(fileMeta.name || key)));
       return new Response(bytes.buffer, { headers: responseHeaders });
     }
 

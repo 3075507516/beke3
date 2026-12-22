@@ -734,7 +734,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
           <form onSubmit={handleResetAdminPassword} className="space-y-4">
             <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200/80 dark:border-sky-900/50 text-xs text-sky-800 dark:text-sky-300">
               <span className="font-semibold">管理员密码管理：</span>
-              生产管理员只需在 Cloudflare Pages → Settings → Variables and Secrets 中设置 <code>ADMIN_PASSWORD</code>（至少 6 个字符，可使用纯数字、字母、符号或组合）并重新部署即可直接登录。本页仅允许 localhost 开发环境设置本机密码。<code>ADMIN_SESSION_SECRET</code> 仅为可选的独立 HMAC 会话签名密钥，不是必选项。
+              生产管理员只需在 Cloudflare Pages → Settings → Variables and Secrets 中设置 <code>ADMIN_PASSWORD</code>（至少 6 个字符，可使用纯数字、字母、符号或组合）并重新部署即可直接登录。本页仅允许 localhost 开发环境设置本机密码。
             </div>
 
             <div>

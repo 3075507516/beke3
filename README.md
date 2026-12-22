@@ -10,9 +10,9 @@
 * **全新统一重构登录与鉴权系统**：
   * 支持用户名/密码注册与邮箱验证码注册；推荐邮箱注册，忘记密码时可用注册邮箱验证码重置。
   * 账户资料与 PBKDF2 密码哈希写入 Cloudflare D1（`DB`）；数据库缺失或写入失败会明确报错，不会创建只在本机存在的假账号。
-  * 管理员用户名默认 `fox`；管理员自行设定至少 6 个字符的 `ADMIN_PASSWORD`，可使用数字、字母、符号或组合；另须独立配置至少 32 个字符的 `ADMIN_SESSION_SECRET`。没有固定默认密码，Cloudflare 变量只能在 Dashboard 修改。
+  * 管理员用户名默认 `fox`；管理员自行设定至少 6 个字符的 `ADMIN_PASSWORD`，可使用数字、字母、符号或组合。没有固定默认密码，部署时仅需设置 `ADMIN_PASSWORD` 即可直接登录，Cloudflare 变量只能在 Dashboard 修改。
 * **角色界面与管理员 API 会话**：
-  * 已实现的 Cloudflare Functions 管理 API 会校验由 `ADMIN_SESSION_SECRET` 签名的管理员会话；相关服务端操作不能仅凭前端隐藏界面获得授权。
+  * 已实现的 Cloudflare Functions 管理 API 会校验由服务端 `ADMIN_PASSWORD` 派生的签名会话；相关服务端操作不能仅凭前端隐藏界面获得授权。
   * 前端包含用户角色显示及部分按角色显示的界面，但这不等于所有博客、书架、相册、影音等内容都具有后端逐条权限控制。请勿把当前应用当作具备完整多用户内容权限隔离的可信后端。
 * **16 款主题风格、6 种全局按键风格、文字大小与夜间模式切换**：
   * 内置 16 款主题：微软 Windows 98 怀旧、麦金塔 Classic Platinum、赛博朋克霓虹、北欧极简原木、复古皮质笔记本、工程架构蓝图、现代流体玻璃、极光玻璃、新野兽派、柔雾粉彩、编辑部留白，以及珍珠雾白、鼠尾草工坊、陶土暖意、海岸蓝调、丝绒梅紫。
@@ -63,8 +63,7 @@
    * **KV Namespace 绑定**：推荐变量名 `KV`（兼容 `FOX3_KV` 等别名与自动探测）；作为短期缓存、验证码与兼容层。
    * **环境变量设置 (Environment Variables & Secrets)**：
      * `ADMIN_USERNAME`：自定义管理员账号名（默认 `fox`）。
-     * `ADMIN_PASSWORD`：管理员登录密码，至少 6 个字符（数字、字母、符号或其组合）；未设置时管理员登录被拒绝。
-     * `ADMIN_SESSION_SECRET`：独立配置的至少 32 个字符高熵随机 Secret，用于签发/验证最长 7 天的 HMAC API 会话。
+     * `ADMIN_PASSWORD`：管理员登录密码，至少 6 个字符（数字、字母、符号或其组合）；部署时仅需设置此项即可直接签发最长 7 天的签名会话并登录，未设置时管理员登录被拒绝。
      * **重要**：添加或修改任意 Binding / Variable 后，**必须重新触发一次 Deployments（Retry deployment 或重新推送/上传）**，新绑定才会在运行时 `env` 中生效。
 
 #### 🔧 Cloudflare Dashboard 绑定连接（KV / D1 / R2）解锁与排错必读
@@ -100,7 +99,7 @@
 
 ### 管理员登录与云端 API 权限
 
-Cloudflare Pages Functions / Node 服务端从部署环境读取至少 6 字符的 `ADMIN_PASSWORD` 和独立的至少 32 字符 `ADMIN_SESSION_SECRET`；登录签发最长 7 天的签名会话，相关 API 验证签名及有效期。前端保存令牌，并会在应用启动、网络恢复或切回前台时检查会话。缺少有效密码或会话密钥时不能完成管理员登录。生产值应在 Cloudflare Pages Variables and Secrets 配置，前端设置不能更改平台 Secret。此鉴权只保护代码中明确校验会话的管理 API。纯静态部署没有后端运行时，无法提供这些 API。
+Cloudflare Pages Functions / Node 服务端从部署环境读取至少 6 字符的 `ADMIN_PASSWORD`；仅需设置此变量即可直接登录并签发最长 7 天的签名会话，相关 API 会验证签名及有效期，修改密码后旧会话自动失效。前端保存令牌，并会在应用启动、网络恢复或切回前台时检查会话。缺少有效密码时不能完成管理员登录。生产值应在 Cloudflare Pages Variables and Secrets 配置，前端设置不能更改平台 Secret。此鉴权只保护代码中明确校验会话的管理 API。纯静态部署没有后端运行时，无法提供这些 API。
 
 ---
 
@@ -114,7 +113,7 @@ Cloudflare Pages Functions / Node 服务端从部署环境读取至少 6 字符�
    > 提示：若当前处于本在线开发服务器运行中，也可直接访问 `/dist-upload.zip` 或 `/api/download/pages-zip` 下载最新打包好的上传压缩包，**无需手工再 zip**。
 2. 登录 Cloudflare Dashboard，进入 **Workers & Pages** -> **Create application** -> **Pages** -> **Use direct upload**（直接上传）。
 3. 填写项目名，直接拖入整个 `dist/` 文件夹或选择下载的 **`dist-upload.zip`** 点击 Deploy（注意：不要把外层项目源码压缩上传，只上传 `dist` 产物或 `dist-upload.zip`）。
-4. **重要**：上传部署完成后，进入该项目的 **Settings -> Bindings** 分别添加 `DB`（D1）、`R2_BUCKET`（R2）、`KV`，并在 **Variables & Secrets** 填好 `ADMIN_PASSWORD`、`ADMIN_SESSION_SECRET` 等变量；**保存后务必在 Deployments 页面再次重新上传/触发一次部署**，所有绑定和环境变量才会生效！
+4. **重要**：上传部署完成后，进入该项目的 **Settings -> Bindings** 分别添加 `DB`（D1）、`R2_BUCKET`（R2）、`KV`，并在 **Variables & Secrets** 填好 `ADMIN_PASSWORD`（仅需这一项即可登录管理员后台）；**保存后务必在 Deployments 页面再次重新上传/触发一次部署**，所有绑定和环境变量才会生效！
 5. 命令行用户亦可使用：`npx wrangler pages deploy dist --project-name=<你的项目名>`。
 
 ---
@@ -157,7 +156,6 @@ Cloudflare Pages Functions / Node 服务端从部署环境读取至少 6 字符�
    * `PORT=80`
    * `ADMIN_USERNAME=fox`
    * `ADMIN_PASSWORD=<你自己设定的至少6位管理员密码>`
-   * `ADMIN_SESSION_SECRET=<至少32位高强度随机字符串>`
 7. 点击部署/启动容器，状态变为 Running 后打开平台分配的访问地址即可完整使用全部功能。
 
 #### 5.4 独立 VPS 服务器（Ubuntu / Debian / CentOS）详细部署操作流程
@@ -172,12 +170,11 @@ docker run -d --name fox3 --restart always \
   -v /opt/fox3-data:/app/.data \
   -e ADMIN_USERNAME=fox \
   -e ADMIN_PASSWORD="你的管理员密码" \
-  -e ADMIN_SESSION_SECRET="请替换为至少32位高强度随机字符串12345678" \
   ghcr.io/<你的小写用户名>/fox3:latest
 
 # 2. 方式二：或在 VPS 本地源码构建启动
 git clone <your-repo-url> && cd fox3
-ADMIN_PASSWORD="你的管理员密码" ADMIN_SESSION_SECRET="至少32位随机密钥..." docker compose up -d --build
+ADMIN_PASSWORD="你的管理员密码" docker compose up -d --build
 ```
 * 随后访问 `http://<你的VPS_IP>:8080`；如需绑定域名并开启 HTTPS，使用 Caddy（`reverse_proxy 127.0.0.1:8080`）或 Nginx / 1Panel 反向代理指向 `127.0.0.1:8080`，并在防火墙放行 `80/443/8080` 端口即可。
 
@@ -214,8 +211,7 @@ ADMIN_PASSWORD="你的管理员密码" ADMIN_SESSION_SECRET="至少32位随机�
 | `R2_BUCKET` | Cloudflare Pages R2 Binding | 文件上传对象与下载读取 | 推荐 |
 | `KV` | Cloudflare Pages KV Binding | 旧版私有同步/验证码等兼容回退；不是站点内容数据库 | 可选 |
 | `ADMIN_USERNAME` | Pages Environment Variable | 管理员账号名，默认 `fox` | 推荐设置 |
-| `ADMIN_PASSWORD` | Pages Secret | 管理员自行设定的登录密码；至少 6 个字符，字符类型不限。未设置则管理员登录被拒绝 | 必须设置 |
-| `ADMIN_SESSION_SECRET` | Pages Secret | 独立 HMAC 会话签名密钥；至少 32 个字符；不以管理员密码回退 | 必须单独设置 |
+| `ADMIN_PASSWORD` | Pages Secret | 管理员自行设定的登录密码；至少 6 个字符，字符类型不限。仅需设置这一项即可登录并自动签名会话，未设置则管理员登录被拒绝 | 必须设置 |
 | `MAIL_PROVIDER` | Pages Environment Variable | `resend`、`sendcloud`、`smtp`、`brevo` 或 `sendgrid` | 按后端凭据选择；验证码和业务邮件以服务端配置为准 |
 | `RESEND_API_KEY` | Pages Secret | Resend HTTPS API 凭据；用于后端发信和取回收件正文 | Resend 主通道必填；权限需覆盖域名读取与 Receiving |
 | `MAIL_SENDER` | Pages Environment Variable | 后台发件人，例如 `Fox3 <no-reply@verified-domain>`；Resend 要求使用已验证且启用发送的域名 | 必填 |
@@ -380,4 +376,4 @@ npm run preview
 ## 📝 管理员账号
 
 * **用户名**：默认为 `fox`，也可通过 `ADMIN_USERNAME` 配置。
-* **密码**：没有固定的生产默认密码。Cloudflare Pages Functions 使用部署端至少 6 字符的 `ADMIN_PASSWORD` 与独立至少 32 字符的 `ADMIN_SESSION_SECRET`；应用页面不能更改 Cloudflare Secret。本地前端偏好并不等同于生产服务端凭据。
+* **密码**：没有固定的生产默认密码。Cloudflare Pages Functions 使用部署端至少 6 字符的 `ADMIN_PASSWORD` 即可直接登录；应用页面不能更改 Cloudflare Secret。本地前端偏好并不等同于生产服务端凭据。

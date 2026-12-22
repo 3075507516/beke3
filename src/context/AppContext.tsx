@@ -1736,6 +1736,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const formData = new FormData();
         formData.append('file', file, file.name);
         formData.append('originalName', file.name);
+        formData.append('originalNameEncoded', encodeURIComponent(file.name));
         if (file.type) formData.append('fileType', file.type);
 
         const xhr = new XMLHttpRequest();

@@ -126,8 +126,6 @@ async function deriveAesKey(secret: string): Promise<CryptoKey> {
 }
 
 function getEncryptionSecret(env: any): string {
-  const secret = String(env.ADMIN_SESSION_SECRET || '').trim();
-  if (secret.length >= 16) return secret;
   const adminPassword = typeof env.ADMIN_PASSWORD === 'string' ? env.ADMIN_PASSWORD : String(env.ADMIN_PASSWORD ?? '');
   if (adminPassword.length >= 6) return `fox3:connector-aes:v1:${adminPassword}`;
   return '';
@@ -137,7 +135,7 @@ async function encryptPayload(env: any, data: StoredExternalConnectors): Promise
   const plain = JSON.stringify(data);
   const secret = getEncryptionSecret(env);
   if (!secret) {
-    throw new Error('请先设置 ADMIN_PASSWORD（或可选的 ADMIN_SESSION_SECRET），以便加密保存外站连接凭据');
+    throw new Error('请先设置 ADMIN_PASSWORD（至少 6 位），以便加密保存外站连接凭据');
   }
   const key = await deriveAesKey(secret);
   const iv = crypto.getRandomValues(new Uint8Array(new ArrayBuffer(12)));

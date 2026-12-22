@@ -6,6 +6,17 @@ import { SafeImage } from '../common/SafeImage';
 import { resolveFileUrl } from '../../utils/storage';
 import { translateInline } from '../../utils/i18n';
 import {
+  buildApiDownloadUrl,
+  formatFileSizeLabel as formatFileSize,
+  getFileExtensionUpper as getExtensionFromName,
+  inferFileCategory as inferCategory,
+  inferMimeFromExt,
+  MIME_TO_EXT,
+  resolveDisplayFileMeta,
+  safeDecodeFilename as safeDecodeName,
+  splitFilenameParts as splitFilename,
+} from '../../utils/fileMeta';
+import {
   FolderArchive,
   Upload,
   Download,
@@ -24,229 +35,14 @@ import {
   Check,
 } from 'lucide-react';
 
-const formatFileSize = (bytes?: number): string => {
-  if (bytes === undefined || bytes === null || !Number.isFinite(bytes)) return '未知大小';
-  if (bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-};
-
-const EXT_TO_MIME: Record<string, string> = {
-  apk: 'application/vnd.android.package-archive',
-  aab: 'application/x-authorware-bin',
-  xapk: 'application/vnd.android.package-archive',
-  ipa: 'application/octet-stream',
-  zip: 'application/zip',
-  rar: 'application/vnd.rar',
-  '7z': 'application/x-7z-compressed',
-  tar: 'application/x-tar',
-  gz: 'application/gzip',
-  tgz: 'application/gzip',
-  'tar.gz': 'application/gzip',
-  bz2: 'application/x-bzip2',
-  'tar.bz2': 'application/x-bzip2',
-  xz: 'application/x-xz',
-  'tar.xz': 'application/x-xz',
-  zst: 'application/zstd',
-  'tar.zst': 'application/zstd',
-  exe: 'application/vnd.microsoft.portable-executable',
-  msi: 'application/x-ms-installer',
-  dmg: 'application/x-apple-diskimage',
-  pkg: 'application/octet-stream',
-  deb: 'application/vnd.debian.binary-package',
-  rpm: 'application/x-rpm',
-  appimage: 'application/octet-stream',
-  iso: 'application/x-iso9660-image',
-  pdf: 'application/pdf',
-  doc: 'application/msword',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xls: 'application/vnd.ms-excel',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  ppt: 'application/vnd.ms-powerpoint',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  txt: 'text/plain',
-  md: 'text/markdown',
-  csv: 'text/csv',
-  json: 'application/json',
-  epub: 'application/epub+zip',
-  mobi: 'application/x-mobipocket-ebook',
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  webp: 'image/webp',
-  gif: 'image/gif',
-  bmp: 'image/bmp',
-  avif: 'image/avif',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  flac: 'audio/flac',
-  aac: 'audio/aac',
-  ogg: 'audio/ogg',
-  m4a: 'audio/mp4',
-  mp4: 'video/mp4',
-  mov: 'video/quicktime',
-  mkv: 'video/x-matroska',
-  webm: 'video/webm',
-};
-
-const MIME_TO_EXT: Record<string, string> = {
-  'application/vnd.android.package-archive': 'apk',
-  'application/zip': 'zip',
-  'application/x-zip-compressed': 'zip',
-  'application/vnd.rar': 'rar',
-  'application/x-rar-compressed': 'rar',
-  'application/x-7z-compressed': '7z',
-  'application/x-tar': 'tar',
-  'application/gzip': 'gz',
-  'application/x-gzip': 'gz',
-  'application/x-bzip2': 'bz2',
-  'application/x-xz': 'xz',
-  'application/x-iso9660-image': 'iso',
-  'application/x-apple-diskimage': 'dmg',
-  'application/vnd.debian.binary-package': 'deb',
-  'application/x-rpm': 'rpm',
-  'application/pdf': 'pdf',
-  'application/msword': 'doc',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
-  'application/vnd.ms-excel': 'xls',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
-  'application/vnd.ms-powerpoint': 'ppt',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
-  'application/epub+zip': 'epub',
-  'text/plain': 'txt',
-  'text/markdown': 'md',
-  'text/csv': 'csv',
-  'application/json': 'json',
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-  'image/bmp': 'bmp',
-  'image/avif': 'avif',
-  'audio/mpeg': 'mp3',
-  'audio/wav': 'wav',
-  'audio/flac': 'flac',
-  'video/mp4': 'mp4',
-  'video/webm': 'webm',
-  'video/quicktime': 'mov',
-};
-
-const safeDecodeName = (raw: string): string => {
-  let value = String(raw || '').trim();
-  for (let i = 0; i < 2; i++) {
-    if (!/%[0-9a-fA-F]{2}/.test(value)) break;
-    try {
-      const decoded = decodeURIComponent(value);
-      if (decoded === value) break;
-      value = decoded;
-    } catch {
-      break;
-    }
-  }
-  return value;
-};
-
-const stripStorageKeyPrefix = (raw: string): string => {
-  const withoutPath = safeDecodeName(raw).split('?')[0].replace(/^\/api\/files\//i, '').replace(/^multipart\/\d+\//i, '').trim();
-  const stripped = withoutPath
-    .replace(/^\d{10,15}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i, '')
-    .replace(/^idb_file_\d{10,15}_/i, '');
-  return stripped || withoutPath;
-};
-
-const splitFilename = (filename: string): { stem: string; ext: string } => {
-  const clean = safeDecodeName(filename).split('?')[0].trim();
-  const compoundExts = ['.tar.gz', '.tar.bz2', '.tar.xz', '.tar.zst'];
-  const lower = clean.toLowerCase();
-  for (const compound of compoundExts) {
-    if (lower.endsWith(compound) && clean.length > compound.length) {
-      return {
-        stem: clean.slice(0, clean.length - compound.length),
-        ext: clean.slice(clean.length - compound.length + 1),
-      };
-    }
-  }
-  const lastDot = clean.lastIndexOf('.');
-  if (lastDot <= 0 || lastDot === clean.length - 1) {
-    return { stem: clean, ext: '' };
-  }
-  return {
-    stem: clean.slice(0, lastDot),
-    ext: clean.slice(lastDot + 1),
-  };
-};
-
-const getExtensionFromName = (filename: string): string => {
-  const { ext } = splitFilename(filename);
-  return ext ? ext.toUpperCase().slice(0, 12) : '';
-};
-
-const inferMimeFromExt = (ext: string, rawMime?: string): string => {
-  const cleanedMime = String(rawMime || '').split(';')[0].trim().toLowerCase();
-  if (cleanedMime && cleanedMime !== 'application/octet-stream' && cleanedMime !== 'binary/octet-stream') {
-    return String(rawMime || '').split(';')[0].trim();
-  }
-  const lower = String(ext || '').toLowerCase();
-  return EXT_TO_MIME[lower] || 'application/octet-stream';
-};
-
-const inferCategory = (ext: string): string => {
-  const lower = ext.toLowerCase();
-  if (['apk', 'aab', 'ipa', 'xapk'].includes(lower)) return '安装包';
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'tar.gz', 'tar.bz2', 'tar.xz', 'tar.zst'].includes(lower)) return '压缩包';
-  if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'iso'].includes(lower)) return '软件安装';
-  if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'json', 'epub', 'mobi'].includes(lower)) return '文档资料';
-  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'].includes(lower)) return '图像素材';
-  if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'mp4', 'mov', 'mkv', 'webm'].includes(lower)) return '音视频';
-  return '通用文件';
-};
-
-const getFormatLabel = (ext: string, mimeType: string): string => {
-  const lower = ext.toLowerCase();
-  if (lower === 'apk') return 'Android 应用安装包';
-  if (lower === 'xapk') return 'Android 扩展安装包';
-  if (lower === 'aab') return 'Android App Bundle';
-  if (lower === 'ipa') return 'iOS 应用安装包';
-  if (lower === 'zip') return 'ZIP 压缩归档';
-  if (lower === 'rar') return 'RAR 压缩归档';
-  if (lower === '7z') return '7-Zip 高压缩归档';
-  if (['tar', 'gz', 'tgz', 'tar.gz', 'bz2', 'tar.bz2', 'xz', 'tar.xz', 'zst', 'tar.zst'].includes(lower)) return 'Linux/Unix 压缩包';
-  if (lower === 'pdf') return 'PDF 便携式文档';
-  if (lower === 'iso') return '光盘镜像文件';
-  if (lower === 'dmg') return 'macOS 磁盘镜像';
-  if (lower === 'deb') return 'Debian/Ubuntu 安装包';
-  if (lower === 'rpm') return 'RPM 安装包';
-  if (mimeType && mimeType !== 'application/octet-stream') return mimeType;
-  return ext ? `${ext.toUpperCase()} 文件` : '二进制通用文件';
-};
-
-const normalizeOtherFileMeta = (item: OtherFileItem) => {
-  const rawCandidate = item.originalFilename || item.name || item.fileUrl || '';
-  const decoded = stripStorageKeyPrefix(rawCandidate);
-  const urlExt = item.fileUrl ? getExtensionFromName(stripStorageKeyPrefix(item.fileUrl)) : '';
-  const nameExt = getExtensionFromName(decoded);
-  const storedExt = String(item.extension || '').trim().replace(/^\./, '').toUpperCase();
-  const cleanMimeInput = String(item.mimeType || '').split(';')[0].trim().toLowerCase();
-  const mimeExt = cleanMimeInput && MIME_TO_EXT[cleanMimeInput] ? MIME_TO_EXT[cleanMimeInput].toUpperCase() : '';
-  const resolvedExt =
-    nameExt ||
-    (storedExt && storedExt !== 'FILE' ? storedExt : '') ||
-    urlExt ||
-    mimeExt ||
-    'FILE';
-  const displayName =
-    decoded && splitFilename(decoded).ext
-      ? decoded
-      : decoded && resolvedExt !== 'FILE' && !decoded.toLowerCase().endsWith(`.${resolvedExt.toLowerCase()}`)
-        ? `${decoded}.${resolvedExt.toLowerCase()}`
-        : decoded || `file.${resolvedExt.toLowerCase()}`;
-  const mimeType = inferMimeFromExt(resolvedExt, item.mimeType);
-  const category = inferCategory(resolvedExt);
-  const formatLabel = getFormatLabel(resolvedExt, mimeType);
-  return { displayName, extLabel: resolvedExt.slice(0, 12), mimeType, category, formatLabel };
-};
+const normalizeOtherFileMeta = (item: OtherFileItem) =>
+  resolveDisplayFileMeta({
+    originalFilename: item.originalFilename,
+    name: item.name,
+    extension: item.extension,
+    mimeType: item.mimeType,
+    fileUrl: item.fileUrl,
+  });
 
 const isImageFile = (item: OtherFileItem): boolean => {
   const meta = normalizeOtherFileMeta(item);
@@ -442,16 +238,15 @@ export const OtherFilesSection: React.FC = () => {
     try {
       const displayName = normalizeOtherFileMeta(item).displayName || 'download.bin';
       const resolved = await resolveFileUrl(item.fileUrl);
-      let downloadUrl = resolved;
-      if (resolved.startsWith('/api/files/')) {
-        const sep = resolved.includes('?') ? '&' : '?';
-        downloadUrl = `${resolved}${sep}download=1&filename=${encodeURIComponent(displayName)}`;
-      }
+      const downloadUrl = buildApiDownloadUrl(resolved, displayName);
       const anchor = document.createElement('a');
       anchor.href = downloadUrl;
       anchor.download = displayName;
       anchor.rel = 'noopener noreferrer';
       anchor.click();
+      if (resolved.startsWith('blob:')) {
+        window.setTimeout(() => URL.revokeObjectURL(resolved), 1500);
+      }
     } catch {
       showToast('文件下载链接解析失败', 'error');
     }
@@ -609,7 +404,7 @@ export const OtherFilesSection: React.FC = () => {
               .{ext}
             </span>
             <p className={`text-[11px] font-semibold truncate ${palette.accent}`}>
-              {item.category || inferCategory(ext)}
+              {meta.category}
             </p>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
               {palette.sub}
