@@ -1,8 +1,14 @@
 {
+  "name": "fox3",
+  "entry": "./esa-entry.ts",
   "installCommand": "npm install",
-  "buildCommand": "npm run build:web",
+  "buildCommand": "npm run build",
   "assets": {
     "directory": "./dist",
     "notFoundStrategy": "singlePageApplication"
-  }
+  },
+  "edgeFunctionFirst": [
+    "/api",
+    "/api/*"
+  ]
 }

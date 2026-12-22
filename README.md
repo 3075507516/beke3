@@ -82,16 +82,14 @@
 4. **纯本地 Wrangler CLI 用户**：
    * 如需本地运行 `npx wrangler pages dev dist`，可将 `wrangler.example.toml` 临时复制为 `wrangler.toml` 使用（`.gitignore` 已忽略，切勿提交到仓库以免再次锁定控制台）。
 
-### 2. 阿里云 ESA Pages 从 GitHub 拉取部署（前端静态版）
+### 2. 阿里云 ESA Pages 从 GitHub 拉取部署（已内置 `/api` 边缘函数）
 
-仓库根目录已提交 [`esa.jsonc`](./esa.jsonc)：运行 `npm install`、`npm run build`，发布 `dist/`，并使用 `index.html` 作为单页应用路由回退。
+仓库根目录已提交 [`esa.jsonc`](./esa.jsonc) 与 [`esa-entry.ts`](./esa-entry.ts)：自动运行 `npm install`、`npm run build`，发布 `dist/` 并通过 `edgeFunctionFirst: ["/api", "/api/*"]` 将所有 `/api/*` 请求交由边缘函数处理。
 
 1. 在阿里云开通 **边缘安全加速 ESA** 和 Pages 服务，进入 ESA 控制台的 **Pages**。
-2. 选择从 **GitHub** 连接仓库并授权；选择对应仓库和生产分支。生产分支推送后会触发拉取、构建和部署。
-3. 读取仓库根目录的 `esa.jsonc` 配置；如果控制台要求手动设置，构建命令为 `npm run build`，静态产物目录为 `dist`，单页应用未找到路由应回退 `index.html`。首次部署后检查构建日志和预览，并按需绑定 ESA 域名/HTTPS。
-4. 后续向所选分支提交并推送代码，检查 ESA 新构建状态；Node/npm 依赖安装与 Vite 构建必须成功，构建失败可在 ESA Pages 构建日志查看详细错误。
-
-**功能边界（重要）：**本项目的前端文件可以由 ESA Pages 构建和分发，但 [`esa.jsonc`](./esa.jsonc) 只配置前端静态资产，并未迁移 `functions/` 的 Cloudflare Pages Functions，也不会自动提供 Cloudflare D1、R2 或 KV。前端 API 使用 `/api/*` 相对路径；仅把前端部署到 ESA 时，登录/注册、D1 跨设备内容同步、下单支付、订单/客服、邮件 Webhook、服务端上传与管理员 API **不会自动工作**。要启用这些功能，请采用 Cloudflare Pages 全栈部署或 Docker / Node 全栈部署，或为 ESA 配置后端反向代理。
+2. 选择从 **GitHub** 连接仓库并授权；选择对应仓库和生产分支。
+3. 在项目环境变量中**仅需设置 `ADMIN_PASSWORD`**（至少 6 个字符；`ADMIN_USERNAME` 可选，默认 `fox`）。
+4. 保存后重新触发一次部署，即可直接登录管理员后台。
 
 官方说明： [连接 Pages 到 GitHub](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/connect-pages-to-github) · [esa.jsonc 配置说明](https://help.aliyun.com/document_detail/2980182.html)。
 
@@ -99,7 +97,7 @@
 
 ### 管理员登录与云端 API 权限
 
-Cloudflare Pages Functions / Node 服务端从部署环境读取至少 6 字符的 `ADMIN_PASSWORD`；仅需设置此变量即可直接登录并签发最长 7 天的签名会话，相关 API 会验证签名及有效期，修改密码后旧会话自动失效。前端保存令牌，并会在应用启动、网络恢复或切回前台时检查会话。缺少有效密码时不能完成管理员登录。生产值应在 Cloudflare Pages Variables and Secrets 配置，前端设置不能更改平台 Secret。此鉴权只保护代码中明确校验会话的管理 API。纯静态部署没有后端运行时，无法提供这些 API。
+Cloudflare Pages Functions、腾讯云 EdgeOne Pages Functions、阿里云 ESA Pages Edge Functions、Vercel Functions 与 Node/Docker 服务端统一从部署环境读取至少 6 字符的 `ADMIN_PASSWORD`；**仅需设置这一个变量**即可直接登录并签发最长 7 天的签名会话（支持自动忽略环境变量首尾多余空格/换行，采用常量时间摘要校验），修改密码后旧会话自动失效。前端保存令牌，并会在应用启动、网络恢复或切回前台时检查会话。缺少有效密码时返回明确提示。纯静态托管（如 OSS 或未代理 `/api` 的 Nginx）没有后端运行时，无法校验登录。
 
 ---
 
@@ -118,11 +116,11 @@ Cloudflare Pages Functions / Node 服务端从部署环境读取至少 6 字符�
 
 ---
 
-### 4. Vercel 一键拉取部署
+### 4. Vercel 一键拉取部署（已内置 `/api` Serverless 函数）
 
 1. 在 Vercel 控制台点击 **Add New Project**，导入 Git 仓库。
-2. Framework Preset 选择 **Vite**，Build Command 填 `npm run build`，Output Directory 填 `dist`。
-3. `vercel.json` 设置 `npm run build` 与 `dist` 输出，并将非静态路径回退到 `index.html`。其中 `/api/status` 规则只是路由/响应头配置，并未实现本项目 Cloudflare Pages Functions；此部署不提供本项目账户、验证码邮件、云同步或文件 API。
+2. Framework Preset 选择 **Vite**，Build Command 填 `npm run build:web`，Output Directory 填 `dist`（根目录 `vercel.json` 已将 `/api/*` 路由至 [`api/index.ts`](./api/index.ts)）。
+3. 在 **Settings -> Environment Variables** 中**仅需设置 `ADMIN_PASSWORD`**（至少 6 位；`ADMIN_USERNAME` 可选，默认 `fox`），保存后重新部署即可正常登录管理员后台。
 
 ---
 
@@ -182,16 +180,16 @@ ADMIN_PASSWORD="你的管理员密码" docker compose up -d --build
 
 ### 6. 腾讯云 (EdgeOne / 轻量服务器) 部署
 
-* **EdgeOne Pages**：绑定 Git 仓库，构建目录填写 `dist`，享受中国大陆顶尖边缘加速。
-* **轻量服务器 (Lighthouse / CVM)**：
-  将 `dist/` 目录拷贝至 `/var/www/fox3/dist`，使用项目内置的 `nginx.conf` 启动 Nginx 服务。
+* **EdgeOne Pages（已内置 `/api` 登录接口）**：绑定 Git 仓库，构建命令填写 `npm run build:web`，输出目录填写 `dist`（自动识别根目录 `edge-functions/api/[[default]].ts`）；在控制台环境变量中仅需添加 `ADMIN_PASSWORD`（至少 6 位）并重新部署即可登录。
+* **轻量服务器 (Lighthouse / CVM)**：推荐使用 Docker 全栈镜像运行（`ADMIN_PASSWORD="你的密码" docker compose up -d --build`），内置 `/api` 后端与 `/app/.data` 持久化；若用 Nginx 绑定域名请反向代理到容器端口，不要直接静态托管 `dist/`。
 
 ---
 
 ### 7. 阿里云 (ESA / OSS / ECS) 部署
 
-* **阿里云 OSS 静态网站托管**：创建公共读 Bucket，将 `dist/` 内文件全部上传，静态页面默认首页和 404 均设置为 `index.html`。
-* **阿里云 ECS**：配合 Docker 或 Nginx 进行静态托管。
+* **阿里云 ESA Pages（已内置 `/api` 边缘函数）**：连接 Git 仓库后仅需设置 `ADMIN_PASSWORD`（至少 6 位）并重新部署即可登录。
+* **阿里云 OSS 静态网站托管**：仅提供纯前端静态页面（无后端 API，不能验证管理员密码登录）。
+* **阿里云 ECS**：推荐使用 Docker 全栈镜像运行（内置 `/api` 后端与 `/app/.data` 持久化）。
 
 ---
 

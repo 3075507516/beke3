@@ -299,9 +299,63 @@ function base64UrlEncode(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
+function getRuntimeProcessEnv(): Record<string, string | undefined> {
+  try {
+    const proc = (globalThis as any)?.process;
+    if (proc && proc.env && typeof proc.env === 'object') {
+      return proc.env;
+    }
+  } catch {}
+  return {};
+}
+
+function mergeRuntimeEnv(rawEnv: Record<string, any>): Record<string, any> {
+  const procEnv = getRuntimeProcessEnv();
+  const merged: Record<string, any> = { ...procEnv };
+  for (const [key, value] of Object.entries(rawEnv || {})) {
+    if (value !== undefined && value !== null && value !== '') {
+      merged[key] = value;
+    } else if (!(key in merged)) {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+function getRawConfiguredAdminPassword(env: any): string {
+  const raw = typeof env?.ADMIN_PASSWORD === 'string'
+    ? env.ADMIN_PASSWORD
+    : env?.ADMIN_PASSWORD != null
+      ? String(env.ADMIN_PASSWORD)
+      : '';
+  return raw.trim();
+}
+
+function getAdminPasswordStatus(env: any): { password: string; status: 'ok' | 'missing' | 'too_short' } {
+  const raw = getRawConfiguredAdminPassword(env);
+  if (!raw) return { password: '', status: 'missing' };
+  if (raw.length < 6) return { password: '', status: 'too_short' };
+  return { password: raw, status: 'ok' };
+}
+
 function getConfiguredAdminPassword(env: any): string {
-  const password = typeof env.ADMIN_PASSWORD === 'string' ? env.ADMIN_PASSWORD : String(env.ADMIN_PASSWORD ?? '');
-  return password.length < 6 ? '' : password;
+  return getAdminPasswordStatus(env).password;
+}
+
+async function timingSafeEqualStrings(a: string, b: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [digestA, digestB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(a)),
+    crypto.subtle.digest('SHA-256', encoder.encode(b)),
+  ]);
+  const bytesA = new Uint8Array(digestA);
+  const bytesB = new Uint8Array(digestB);
+  if (bytesA.length !== bytesB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i++) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0;
 }
 
 async function resolveEffectiveSessionSecret(env: any): Promise<string> {
@@ -846,8 +900,8 @@ async function resolveActiveExternalObjectStore(env: any): Promise<{
 
 export const onRequest = async (context: any) => {
   const { request } = context;
-  const rawEnv: Env = context.env || {};
-  // Normalize bindings so standard or custom Cloudflare Pages binding names connect seamlessly
+  const rawEnv: Env = mergeRuntimeEnv(context.env || {});
+  // Normalize bindings so standard or custom Cloudflare/EdgeOne/ESA/Vercel binding names connect seamlessly
   const env: any = resolveCloudflareBindings(rawEnv);
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api/, '');
@@ -995,7 +1049,8 @@ export const onRequest = async (context: any) => {
   // Ensures single admin uniqueness. Reads ADMIN_PASSWORD and ADMIN_USERNAME from dashboard/environment variables.
   if (path === '/admin/config' || path === '/auth/admin') {
     const defaultAdminName = (env.ADMIN_USERNAME || 'fox').trim().toLowerCase();
-    const hasConfiguredPassword = Boolean(getConfiguredAdminPassword(env));
+    const { password: validAdminPassword, status: adminPasswordStatus } = getAdminPasswordStatus(env);
+    const hasConfiguredPassword = adminPasswordStatus === 'ok';
 
     if (request.method === 'GET') {
       return new Response(JSON.stringify({
@@ -1003,6 +1058,7 @@ export const onRequest = async (context: any) => {
         adminUsername: defaultAdminName,
         isCustomPasswordConfigured: hasConfiguredPassword,
         isSessionReady: hasConfiguredPassword,
+        adminPasswordStatus,
         singleAdminEnforced: true,
         message: `单一管理员唯一性已生效，仅允许唯一超级管理员【${defaultAdminName}】`,
       }), {
@@ -1015,11 +1071,9 @@ export const onRequest = async (context: any) => {
         const body = await request.json();
         const { username, password } = body;
 
-        const validPassword = getConfiguredAdminPassword(env);
         const validUser = defaultAdminName.trim().toLowerCase();
-
         const inputUser = (username || '').trim().toLowerCase();
-        const inputPass = typeof password === 'string' ? password : '';
+        const inputPass = typeof password === 'string' ? password.trim() : '';
 
         // Check if user matches admin name, 'admin', 'fox', or admin email
         const isAdminUser =
@@ -1029,7 +1083,33 @@ export const onRequest = async (context: any) => {
           inputUser === 'service@whitefox.blog' ||
           !inputUser; // Allow direct password verification for admin endpoint
 
-        const credentialsMatch = Boolean(validPassword) && isAdminUser && inputPass === validPassword;
+        if (adminPasswordStatus === 'missing') {
+          return new Response(JSON.stringify({
+            success: false,
+            adminUsername: defaultAdminName,
+            authenticated: false,
+            code: 'ADMIN_PASSWORD_MISSING',
+            message: '服务端未检测到 ADMIN_PASSWORD 环境变量，请在部署平台环境变量/Secrets 中设置至少 6 位的 ADMIN_PASSWORD 并重新部署。',
+          }), {
+            status: 503,
+            headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' }
+          });
+        }
+        if (adminPasswordStatus === 'too_short') {
+          return new Response(JSON.stringify({
+            success: false,
+            adminUsername: defaultAdminName,
+            authenticated: false,
+            code: 'ADMIN_PASSWORD_TOO_SHORT',
+            message: '服务端 ADMIN_PASSWORD 长度不足 6 位，请修改为至少 6 个字符后重新部署。',
+          }), {
+            status: 503,
+            headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' }
+          });
+        }
+
+        const passwordMatches = await timingSafeEqualStrings(inputPass, validAdminPassword);
+        const credentialsMatch = isAdminUser && passwordMatches;
         const sessionToken = credentialsMatch ? await createAdminSessionToken(env) : '';
         const isMatch = credentialsMatch && Boolean(sessionToken);
 
@@ -1046,8 +1126,9 @@ export const onRequest = async (context: any) => {
             createdAt: Date.now(),
             status: 'active',
           } : null,
-          message: isMatch ? '管理员身份鉴权成功' : credentialsMatch ? '未能签发会话令牌，请检查 ADMIN_PASSWORD（至少 6 位）' : '管理员账号或密码不正确',
+          message: isMatch ? '管理员身份鉴权成功' : credentialsMatch ? '未能签发会话令牌，请检查部署端 ADMIN_PASSWORD（至少 6 位）' : '管理员账号或密码不正确',
         }), {
+          status: isMatch ? 200 : 401,
           headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' }
         });
       } catch (err: any) {
@@ -1066,10 +1147,10 @@ export const onRequest = async (context: any) => {
       const { account, password } = body;
 
       const validAdminName = (env.ADMIN_USERNAME || 'fox').trim().toLowerCase();
-      const validAdminPass = getConfiguredAdminPassword(env);
+      const { password: validAdminPass, status: adminPasswordStatus } = getAdminPasswordStatus(env);
 
       const inputAccount = (account || '').trim().toLowerCase();
-      const inputPass = typeof password === 'string' ? password : '';
+      const inputPass = typeof password === 'string' ? password.trim() : '';
 
       // Check admin credentials
       const isAdminAccount =
@@ -1078,7 +1159,41 @@ export const onRequest = async (context: any) => {
         inputAccount === 'admin' ||
         inputAccount === 'service@whitefox.blog';
 
-      if (isAdminAccount && validAdminPass && inputPass === validAdminPass) {
+      if (isAdminAccount) {
+        if (adminPasswordStatus === 'missing') {
+          return new Response(JSON.stringify({
+            success: false,
+            authenticated: false,
+            code: 'ADMIN_PASSWORD_MISSING',
+            message: '服务端未检测到 ADMIN_PASSWORD 环境变量，请在部署平台环境变量/Secrets 中设置至少 6 位的 ADMIN_PASSWORD 并重新部署。',
+          }), {
+            status: 503,
+            headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' }
+          });
+        }
+        if (adminPasswordStatus === 'too_short') {
+          return new Response(JSON.stringify({
+            success: false,
+            authenticated: false,
+            code: 'ADMIN_PASSWORD_TOO_SHORT',
+            message: '服务端 ADMIN_PASSWORD 长度不足 6 位，请修改为至少 6 个字符后重新部署。',
+          }), {
+            status: 503,
+            headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' }
+          });
+        }
+        const passwordMatches = await timingSafeEqualStrings(inputPass, validAdminPass);
+        if (!passwordMatches) {
+          return new Response(JSON.stringify({
+            success: false,
+            authenticated: false,
+            code: 'INVALID_CREDENTIALS',
+            message: '管理员账号或密码不正确，请核对部署端设置的 ADMIN_PASSWORD。',
+          }), {
+            status: 401,
+            headers: { ...Object.fromEntries(headers.entries()), 'Content-Type': 'application/json' }
+          });
+        }
         const sessionToken = await createAdminSessionToken(env);
         if (!sessionToken) {
           return new Response(JSON.stringify({ success: false, authenticated: false, message: '未能签发管理员会话令牌，请确认后台已设置至少 6 位的 ADMIN_PASSWORD' }), {

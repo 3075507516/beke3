@@ -46,7 +46,7 @@ export const GuideSection: React.FC = () => {
 
       <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2" aria-label="功能使用说明">
         {[
-          ['登录与注册', '支持用户名密码注册及邮箱验证码注册；忘记密码可用注册邮箱验证码重置。管理员登录只需设置服务端 ADMIN_PASSWORD 即可直接登录，无需额外配置其他密钥。纯静态托管没有后端 API，不能提供真实账户与鉴权。'],
+          ['登录与注册', '支持用户名密码注册及邮箱验证码注册；忘记密码可用注册邮箱验证码重置。仓库已内置 Cloudflare Pages、腾讯云 EdgeOne Pages、阿里云 ESA Pages、Vercel 与 Docker/Node 服务端接口，管理员只需设置一个环境变量 ADMIN_PASSWORD（至少 6 位）即可直接登录，无需额外配置其他密钥。纯静态托管（如 OSS/纯 Nginx）没有后端 API，不能校验登录。'],
           ['设置、主题、字体与夜间模式', '设置区可调整主题配色、背景、透明卡片、6 种全局按键风格、文字大小（小/标准/大/特大）以及设置区右侧「夜间模式」切换按键；提供预置主题和安全的主题 JSON 导入。默认字体、楷书、幼圆、秦篆可切换；自定义字体保存在本机 IndexedDB，并可尝试上传到对象存储以便跨设备使用。'],
           ['博客、书籍、相册与影音', '已发布博客、书架、照片与媒体目录通过全栈后端同步；附件本体需 R2 或兼容对象存储。相册优先加载缩略图，原图按需打开。仅前端静态部署不具备这些服务端同步和上传能力。'],
           ['商品商城、订单与订单回收站', '管理员可维护商品目录，访客可按站点配置浏览并下单；支付及订单状态更新需要部署对应服务端 API 和支付网关凭据。订单可先移入回收站；在回收站可逐笔恢复或永久删除，也可勾选多笔批量删除。永久删除不可恢复，支付审计记录仍保留。'],
@@ -545,51 +545,45 @@ export const GuideSection: React.FC = () => {
           <div className="space-y-2">
             <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Server className="w-5 h-5 text-blue-500" />
-              <span>腾讯云部署说明（COS 服务端对象存储后备）</span>
+              <span>腾讯云部署说明（EdgeOne Pages 自动支持 /api 登录 + 轻量服务器 + COS 后备）</span>
             </h3>
             <p className="text-xs text-slate-500">
-              可将前端静态页面部署到 EdgeOne 或轻量服务器；纯静态托管不会自动提供 Cloudflare Pages Functions、D1/R2/KV，也不会运行本文介绍的 COS 适配器。本站账户、邮件验证码、后台邮件与站点内容数据库 API 仍需部署 Pages Functions；跨设备内容必须配置 D1 binding `DB`。
+              仓库已内置 <code>edge-functions/api/[[default]].ts</code>，在腾讯云 EdgeOne Pages 连接 Git 仓库并仅设置环境变量 <code>ADMIN_PASSWORD</code>（至少 6 位）后重新部署，即可直接登录后台（默认用户名 <code>fox</code>）。如需持久化数据库/文件存储，可按需使用 Docker 全栈部署或绑定外部数据库/COS。
             </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-3">
             <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-              方案 A：腾讯云 EdgeOne Pages 静态托管
+              方案 A：腾讯云 EdgeOne Pages（已内置 Functions 支持直接登录）
             </h4>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              在 EdgeOne 控制台进入 Pages 服务，绑定 Git 仓库，构建目录指定为 <code>dist</code>，享受中国大陆顶级全站加速与防御能力。
-            </p>
+            <ol className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-decimal list-inside leading-relaxed pl-1">
+              <li>在 EdgeOne 控制台进入 <b>Pages</b> 服务，连接本 Git 仓库，构建命令填 <code>npm run build:web</code>，输出目录填 <code>dist</code>（平台会自动识别根目录 <code>edge-functions/</code>）。</li>
+              <li>在项目 <b>环境变量</b> 中仅需添加 <code>ADMIN_PASSWORD</code>（至少 6 位；<code>ADMIN_USERNAME</code> 可选，默认 <code>fox</code>）。</li>
+              <li>保存环境变量后<b>重新触发一次部署</b>，即可直接登录管理员后台。</li>
+            </ol>
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-3">
             <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-              腾讯云 COS 对象存储后备（由 Cloudflare Pages Functions 调用）
+              腾讯云 COS 对象存储后备（由服务端 Functions 调用）
             </h4>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Pages Functions 已提供腾讯 COS S3-compatible 对象接口适配器。文件首先写入/读取 Cloudflare R2；R2 不可用时才尝试 COS。COS 配置只在 Cloudflare Pages 的 Functions Variables/Secrets 中填写，不要放进前端设置、构建参数或公开仓库。
+              服务端接口已提供腾讯 COS S3-compatible 对象接口适配器。文件首先写入/读取 Cloudflare R2；R2 不可用时才尝试 COS。COS 配置只在部署平台环境变量/Secrets 中填写，不要放进前端设置、构建参数或公开仓库。
             </p>
             <div className="p-3 bg-slate-950 text-slate-200 rounded-xl text-xs font-mono space-y-1">
               <p>设置 <code>OBJECT_STORAGE_PROVIDER=cos</code>、<code>COS_SECRET_ID</code>、<code>COS_SECRET_KEY</code>、<code>COS_REGION</code>（例如 <code>ap-guangzhou</code>）与 <code>COS_BUCKET</code>。</p>
               <p><code>COS_BUCKET</code> 必须填写带 APPID 的完整桶名（例如 <code>mybucket-1250000000</code>）。未单独适配的平台可选择 <code>OBJECT_STORAGE_PROVIDER=s3</code>，并提供 HTTPS <code>S3_ENDPOINT</code>、地域、桶名和 SigV4 凭据；通用接口要求兼容 path-style 请求。文件顺序为 R2 → 已选对象桶 → D1（≤1 MiB）/KV（≤18 MiB）/易失内存（≤4 MiB）；对象存储状态灯会执行只读连通探测。</p>
-              <p>EdgeOne/OSS 静态部署仅提供前端，不会自动执行 Pages Functions；D1 中的账户和博客共享数据不会迁移到 COS。</p>
-              <p className="text-xs text-slate-600 dark:text-slate-300">{tx('超过 80 MiB 的文件使用 R2 分块上传；需绑定 R2_BUCKET。R2 服务单对象上限为 5 TiB；但本项目当前 8 MiB 分块最多 10,000 块，应用有效上限为 78.125 GiB（约 83.9 GB）。当前不支持断线自动续传。COS/OSS/S3 后备仍经过 Pages Functions 单请求上传，不能通过本分块功能上传超大文件；若文件只落入 IndexedDB，仅原设备可访问。')}</p>
             </div>
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 space-y-3">
             <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-              方案 B：腾讯云轻量服务器 Nginx 配置
+              方案 B：腾讯云轻量服务器（推荐 Docker 全栈运行，纯 Nginx 无法校验登录）
             </h4>
-            <div className="p-3 bg-slate-950 text-slate-200 rounded-xl text-xs font-mono space-y-1">
-              <p>server &#123;</p>
-              <p className="pl-4">listen 80;</p>
-              <p className="pl-4">server_name yourdomain.com;</p>
-              <p className="pl-4">root /var/www/fox3/dist;</p>
-              <p className="pl-4">index index.html;</p>
-              <p className="pl-4">location / &#123;</p>
-              <p className="pl-8">try_files $uri $uri/ /index.html;</p>
-              <p className="pl-4">&#125;</p>
-              <p>&#125;</p>
+            <div className="p-3 bg-slate-950 text-slate-200 rounded-xl text-xs font-mono space-y-1 break-all">
+              <p># 推荐：Docker 全栈运行（内置 /api 后端 + SQLite + 文件持久化，仅需 ADMIN_PASSWORD）</p>
+              <p>ADMIN_PASSWORD="你的至少6位管理员密码" docker compose up -d --build</p>
+              <p># 如用 Nginx 绑定域名，请反向代理到 Node 容器 127.0.0.1:8080，勿直接静态托管 dist/</p>
             </div>
           </div>
         </div>
@@ -601,23 +595,22 @@ export const GuideSection: React.FC = () => {
           <div className="space-y-2">
             <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Server className="w-5 h-5 text-orange-500" />
-              <span>{tx('阿里云部署说明（ESA Pages GitHub 自动构建 + OSS 后备）')}</span>
+              <span>{tx('阿里云部署说明（ESA Pages 边缘函数支持 /api 登录 + OSS 后备）')}</span>
             </h3>
             <p className="text-xs text-slate-500">
-              {tx('阿里云 ESA Pages 可从 GitHub 拉取仓库并自动构建、发布 Vite 前端静态文件；纯静态托管不会自动运行 Cloudflare Pages Functions、D1/R2/KV，也不会执行下方 OSS 适配器。账户、验证码发信及云同步 API 仍需兼容的服务端运行环境。')}
+              {tx('仓库已内置 esa.jsonc（edgeFunctionFirst: ["/api", "/api/*"]）与 esa-entry.ts 边缘函数入口。在阿里云 ESA Pages 连接 GitHub 后仅需设置环境变量 ADMIN_PASSWORD（至少 6 位）并重新部署，即可直接登录后台（默认用户名 fox）。')}
             </p>
           </div>
 
           <div className="space-y-3 rounded-2xl border border-orange-200 bg-orange-50/70 p-4 dark:border-orange-900 dark:bg-orange-950/20">
-            <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">{tx('阿里云 ESA Pages GitHub 仓库拉取部署')}</h4>
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{tx('此配置运行 Vite 构建并发布 dist/，并为前端单页路由启用 index.html 回退。')}</p>
+            <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">{tx('阿里云 ESA Pages GitHub 仓库拉取部署（已内置 /api 边缘函数）')}</h4>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{tx('自动运行 Vite 构建并启用 esa-entry.ts 处理 /api/* 请求，其余路径回退到 dist/ 单页应用。')}</p>
             <ol className="list-decimal list-inside space-y-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               <li>{tx('在阿里云控制台开通 ESA，进入 Pages，连接 GitHub 并选择本仓库和生产分支。')}</li>
-              <li>{tx('仓库根目录的 esa.jsonc 已提供 npm install、npm run build、dist 静态目录和单页应用回退配置；保存后推送即可触发自动构建。')}</li>
-              <li>{tx('首次可在 ESA Pages 控制台检查构建日志和预览；之后向所选生产分支推送代码，ESA 会重新拉取构建。')}</li>
+              <li>{tx('在 ESA Pages 控制台环境变量中仅需添加 ADMIN_PASSWORD（至少 6 位；ADMIN_USERNAME 可选，默认 fox）。')}</li>
+              <li>{tx('保存后重新触发部署即可直接登录；如使用阿里云 ECS 服务器，推荐使用 Docker 全栈镜像（端口 80、挂载 /app/.data）。')}</li>
             </ol>
-            <p className="text-xs font-semibold leading-relaxed text-rose-700 dark:text-rose-300">{tx('重要限制：阿里云 ESA 静态 Pages 只负责构建和提供前端文件，不会自动运行本项目的 Cloudflare Pages Functions、D1、R2 或 KV。')}</p>
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{tx('如需账户、跨设备同步、订单支付、收件 Webhook、文件上传和管理员 API，必须另行部署兼容的服务端 API 与数据库；仅静态部署这些功能不会工作。')}</p>
+            <p className="text-xs font-semibold leading-relaxed text-amber-700 dark:text-amber-300">{tx('提示：纯阿里云 OSS 静态托管不包含后端函数，仅能浏览前端界面，不能验证管理员密码登录；请使用 ESA Pages 或 ECS Docker 全栈部署。')}</p>
             <div className="flex flex-wrap gap-3 text-xs">
               <a className="inline-flex items-center gap-1 text-sky-600 hover:underline dark:text-sky-400" href="https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/connect-pages-to-github" target="_blank" rel="noreferrer">ESA 从 GitHub 连接 Pages <ExternalLink className="h-3 w-3" /></a>
               <a className="inline-flex items-center gap-1 text-sky-600 hover:underline dark:text-sky-400" href="https://help.aliyun.com/document_detail/2980182.html" target="_blank" rel="noreferrer">esa.jsonc 配置说明 <ExternalLink className="h-3 w-3" /></a>
@@ -693,7 +686,7 @@ export const GuideSection: React.FC = () => {
             </h4>
             <ol className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-decimal list-inside leading-relaxed pl-1">
               <li><b>1Panel 容器编排：</b>进入 <b>容器 → 编排 → 创建编排</b>，粘贴 <code>docker-compose.yml</code> 或填镜像 <code>ghcr.io/&lt;小写用户名&gt;/fox3:latest</code>（端口 <code>80</code>、挂载 <code>/app/.data</code>），再在网站区配置反向代理开启 HTTPS。</li>
-              <li><b>Vercel（仅静态前端）：</b>在 Vercel 导入仓库，Preset 选 <b>Vite</b>、输出 <code>dist</code>；注意纯静态托管不包含后端数据库 API。</li>
+              <li><b>Vercel（已内置 /api Serverless 函数）：</b>在 Vercel 导入仓库，Preset 选 <b>Vite</b>、输出 <code>dist</code>，并在 Environment Variables 中仅设置 <code>ADMIN_PASSWORD</code>（至少 6 位）后重新部署即可登录后台。</li>
             </ol>
           </div>
         </div>

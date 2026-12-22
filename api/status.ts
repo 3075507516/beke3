@@ -1,17 +1,12 @@
-export function GET() {
-  return new Response(
-    JSON.stringify({
-      success: true,
-      channelOnline: false,
-      status: 'standalone',
-      message: 'Running on Vercel standalone mode with local IndexedDB persistence',
-    }),
-    {
-      status: 200,
-      headers: {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-      },
-    },
-  );
+import { onRequest as handleFoxApi } from '../functions/api/[[route]]';
+
+export async function GET(request: Request): Promise<Response> {
+  return handleFoxApi({
+    request,
+    env: {},
+    params: {},
+    waitUntil: () => {},
+    next: () => new Response('Not Found', { status: 404 }),
+    data: {},
+  });
 }

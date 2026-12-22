@@ -416,7 +416,7 @@ export const SettingsSection: React.FC = () => {
     e.preventDefault();
     const isLocalDevelopment = ['localhost', '127.0.0.1'].includes(window.location.hostname);
     if (!isLocalDevelopment) {
-      setPasswordMsg('生产管理员自行选择至少 6 个字符的登录密码（可为数字或任意字符），仅在 Cloudflare Pages → Settings → Variables and Secrets 设置 ADMIN_PASSWORD 后重新部署即可登录。');
+      setPasswordMsg('生产管理员自行选择至少 6 个字符的登录密码（可为数字或任意字符），仅在部署平台（腾讯云 EdgeOne Pages / 阿里云 ESA Pages / Cloudflare Pages / Vercel / Docker）环境变量中设置 ADMIN_PASSWORD 后重新部署即可登录。');
       return;
     }
     if (!newPassword || newPassword !== confirmPassword) {
@@ -1317,7 +1317,7 @@ export const SettingsSection: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-              本机开发管理员密码（至少 6 个字符；可使用数字或任意字符；生产环境在 Pages Secret 设置 ADMIN_PASSWORD）
+              本机开发管理员密码（至少 6 个字符；生产环境仅在部署平台环境变量中设置 ADMIN_PASSWORD）
               </label>
               <input
                 type="password"

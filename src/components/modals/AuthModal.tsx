@@ -129,24 +129,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
     const configuredAdminName = (adminUsername || 'fox').trim().toLowerCase();
     const isAdminAccount = normalizedInput === configuredAdminName || normalizedInput === 'fox' || normalizedInput === 'admin' || normalizedInput === 'service@whitefox.blog';
 
-    // 1. Probe backend Cloudflare Pages Functions endpoint (/api/auth/login or /api/auth/admin)
+    // 1. Probe backend API endpoint (/api/auth/login) across Cloudflare / EdgeOne / ESA / Vercel / Docker / Node
+    let apiFailureReason: 'static_html' | 'http_error' | 'network_error' | null = null;
+    let apiFailureStatus = 0;
     try {
       const resp = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ account: inputAccount, password: inputPass })
       });
-      const resJson = await resp.json();
-      if (!resp.ok && isAdminAccount && resJson?.message) {
-        setStatusMsg({ type: 'error', text: resJson.message });
-        return;
+      const rawBody = await resp.text();
+      let resJson: any = null;
+      let isJson = false;
+      try {
+        resJson = rawBody ? JSON.parse(rawBody) : null;
+        isJson = resJson !== null && typeof resJson === 'object';
+      } catch {
+        isJson = false;
       }
-      if (resp.ok) {
-        if (resJson && resJson.success && resJson.user) {
+
+      if (isJson) {
+        if (resp.ok && resJson.success && resJson.user) {
           const remoteUser = resJson.user;
           if (remoteUser.role === 'admin') {
             if (!resJson.sessionToken) {
-              setStatusMsg({ type: 'error', text: '管理员登录未取得服务端授权会话，请检查部署端 ADMIN_PASSWORD 和 Functions 配置。' });
+              setStatusMsg({ type: 'error', text: '管理员登录未取得服务端授权会话，请检查部署端 ADMIN_PASSWORD（至少 6 位）并重新部署。' });
               return;
             }
             setAdminSessionToken(resJson.sessionToken);
@@ -169,9 +176,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
           setTimeout(() => { onClose(); }, 600);
           return;
         }
+
+        // Backend responded with JSON explaining why login failed (wrong password / missing ADMIN_PASSWORD / too short / etc.)
+        if (isAdminAccount) {
+          setStatusMsg({
+            type: 'error',
+            text: resJson.message || resJson.error || '管理员账号或密码不正确，请核对部署端设置的 ADMIN_PASSWORD。',
+          });
+          return;
+        }
+        if (!resJson.fallbackToLocal) {
+          setStatusMsg({
+            type: 'error',
+            text: resJson.message || resJson.error || '账号或密码不正确，请核对后重试。',
+          });
+          return;
+        }
+      } else {
+        apiFailureStatus = resp.status;
+        const looksLikeHtml = /<!doctype html|<html[\s>]/i.test(rawBody) || (resp.headers.get('content-type') || '').includes('text/html');
+        apiFailureReason = looksLikeHtml ? 'static_html' : 'http_error';
       }
     } catch {
-      // Offline fallback
+      apiFailureReason = 'network_error';
     }
 
     // A production browser must never turn an offline API error into administrator access.
@@ -194,7 +221,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
         setTimeout(() => { onClose(); }, 500);
         return;
       }
-      setStatusMsg({ type: 'error', text: '管理员远端验证失败。请确认 Cloudflare Pages Functions 已部署，并在后台配置 ADMIN_PASSWORD；本机开发登录仅使用已设置的管理员登录密码。' });
+      if (apiFailureReason === 'static_html') {
+        setStatusMsg({
+          type: 'error',
+          text: '当前站点处于纯静态托管模式（/api/auth/login 返回了网页而非接口），无法校验管理员密码。请使用最新仓库部署到腾讯云 EdgeOne Pages、阿里云 ESA Pages、Cloudflare Pages、Vercel，或使用 Docker/Node 全栈镜像，并仅设置一个环境变量 ADMIN_PASSWORD（至少 6 位）后重新部署。',
+        });
+      } else if (apiFailureReason === 'http_error') {
+        setStatusMsg({
+          type: 'error',
+          text: `管理员远端验证失败（HTTP ${apiFailureStatus}）。请确认部署平台已启用 /api 服务端函数（EdgeOne / ESA / Cloudflare / Vercel）或运行 Docker/Node 全栈服务，且环境变量仅需设置 ADMIN_PASSWORD（至少 6 位）并重新部署。`,
+        });
+      } else {
+        setStatusMsg({
+          type: 'error',
+          text: '无法连接服务端登录接口，请检查网络或确认平台已部署 /api 后端并配置 ADMIN_PASSWORD（至少 6 位）。',
+        });
+      }
       return;
     }
 
@@ -373,7 +415,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
     const isLocalDevelopment = ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
     if (!isLocalDevelopment) {
-      setStatusMsg({ type: 'error', text: '生产管理员密码由管理员自行设定，并仅能在 Cloudflare Dashboard → Pages → Settings → Variables and Secrets 中修改 ADMIN_PASSWORD，然后重新部署。未配置密码时管理员登录会被拒绝，不提供免密默认登录。' });
+      setStatusMsg({ type: 'error', text: '生产管理员密码由管理员自行设定，请在部署平台（腾讯云 EdgeOne Pages / 阿里云 ESA Pages / Cloudflare Pages / Vercel / Docker）环境变量中仅设置 ADMIN_PASSWORD（至少 6 位），然后重新部署即可登录。' });
       return;
     }
 
@@ -734,7 +776,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
           <form onSubmit={handleResetAdminPassword} className="space-y-4">
             <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200/80 dark:border-sky-900/50 text-xs text-sky-800 dark:text-sky-300">
               <span className="font-semibold">管理员密码管理：</span>
-              生产管理员只需在 Cloudflare Pages → Settings → Variables and Secrets 中设置 <code>ADMIN_PASSWORD</code>（至少 6 个字符，可使用纯数字、字母、符号或组合）并重新部署即可直接登录。本页仅允许 localhost 开发环境设置本机密码。
+              生产管理员只需在部署平台（腾讯云 EdgeOne Pages / 阿里云 ESA Pages / Cloudflare Pages / Vercel / Docker）环境变量中设置 <code>ADMIN_PASSWORD</code>（至少 6 个字符，可使用纯数字、字母、符号或组合）并重新部署即可直接登录，无需设置其他变量。本页仅允许 localhost 开发环境设置本机密码。
             </div>
 
             <div>
@@ -951,7 +993,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                         {countdown > 0 ? `${countdown}s 后重新获取` : '获取验证码'}
                       </button>
                     </div>
-                    <p className="mt-1 text-[10px] text-slate-400">注册验证码使用 Cloudflare Pages 后台发信环境变量；本浏览器保存的 SMTP/API 密钥不会随验证码请求发送。</p>
+                    <p className="mt-1 text-[10px] text-slate-400">注册验证码使用部署平台后台发信环境变量；本浏览器保存的 SMTP/API 密钥不会随验证码请求发送。</p>
                   </div>
 
                   <div>
