@@ -607,7 +607,7 @@ export const GuideSection: React.FC = () => {
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{tx('自动运行 Vite 构建并启用 esa-entry.ts 处理 /api/* 请求，其余路径回退到 dist/ 单页应用。')}</p>
             <ol className="list-decimal list-inside space-y-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               <li>{tx('在阿里云控制台开通 ESA，进入 Pages，连接 GitHub 并选择本仓库和生产分支。')}</li>
-              <li>{tx('在 ESA Pages 控制台环境变量中仅需添加 ADMIN_PASSWORD（至少 6 位；ADMIN_USERNAME 可选，默认 fox）。')}</li>
+              <li>{tx('在 ESA Pages 控制台「环境变量（运行时/函数变量，生产环境）」中添加 ADMIN_PASSWORD（至少 6 位；可选勾选加密存储；ADMIN_USERNAME 可选，默认 fox）。')}</li>
               <li>{tx('保存后重新触发部署即可直接登录；如使用阿里云 ECS 服务器，推荐使用 Docker 全栈镜像（端口 80、挂载 /app/.data）。')}</li>
             </ol>
             <p className="text-xs font-semibold leading-relaxed text-amber-700 dark:text-amber-300">{tx('提示：纯阿里云 OSS 静态托管不包含后端函数，仅能浏览前端界面，不能验证管理员密码登录；请使用 ESA Pages 或 ECS Docker 全栈部署。')}</p>

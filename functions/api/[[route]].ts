@@ -310,16 +310,34 @@ function getRuntimeProcessEnv(): Record<string, string | undefined> {
 }
 
 function mergeRuntimeEnv(rawEnv: Record<string, any>): Record<string, any> {
+  const source = rawEnv && typeof rawEnv === 'object' ? rawEnv : {};
   const procEnv = getRuntimeProcessEnv();
-  const merged: Record<string, any> = { ...procEnv };
-  for (const [key, value] of Object.entries(rawEnv || {})) {
-    if (value !== undefined && value !== null && value !== '') {
-      merged[key] = value;
-    } else if (!(key in merged)) {
-      merged[key] = value;
-    }
-  }
-  return merged;
+  return new Proxy({}, {
+    get(_target, prop) {
+      let rawVal: any;
+      try {
+        rawVal = (source as any)[prop];
+      } catch {
+        rawVal = undefined;
+      }
+      if (rawVal !== undefined && rawVal !== null && rawVal !== '') {
+        return typeof rawVal === 'function' ? rawVal.bind(source) : rawVal;
+      }
+      if (typeof prop === 'string' && prop in procEnv) {
+        const procVal = procEnv[prop];
+        if (procVal !== undefined && procVal !== null && procVal !== '') {
+          return procVal;
+        }
+      }
+      return rawVal;
+    },
+    has(_target, prop) {
+      try {
+        if (prop in source) return true;
+      } catch {}
+      return typeof prop === 'string' && prop in procEnv;
+    },
+  });
 }
 
 function getRawConfiguredAdminPassword(env: any): string {
@@ -635,17 +653,30 @@ function emailHtmlToText(html: string): string {
 
 function findBindingByAliases(rawEnv: Record<string, any>, aliases: string[]): any {
   for (const name of aliases) {
-    if (rawEnv[name] !== undefined && rawEnv[name] !== null) return rawEnv[name];
+    try {
+      const val = rawEnv[name];
+      if (val !== undefined && val !== null) return val;
+    } catch {}
   }
-  const lowerMap = new Map<string, any>();
-  for (const [k, v] of Object.entries(rawEnv)) {
-    if (v !== undefined && v !== null) lowerMap.set(k.toLowerCase(), v);
-  }
-  for (const name of aliases) {
-    const hit = lowerMap.get(name.toLowerCase());
-    if (hit !== undefined && hit !== null) return hit;
-  }
+  try {
+    const lowerMap = new Map<string, any>();
+    for (const [k, v] of Object.entries(rawEnv)) {
+      if (v !== undefined && v !== null) lowerMap.set(k.toLowerCase(), v);
+    }
+    for (const name of aliases) {
+      const hit = lowerMap.get(name.toLowerCase());
+      if (hit !== undefined && hit !== null) return hit;
+    }
+  } catch {}
   return undefined;
+}
+
+function safeObjectValues(obj: Record<string, any>): any[] {
+  try {
+    return Object.values(obj);
+  } catch {
+    return [];
+  }
 }
 
 function isD1Binding(val: any): boolean {
@@ -663,25 +694,48 @@ function isKvBinding(val: any): boolean {
 function resolveCloudflareBindings(rawEnv: Record<string, any>) {
   let db = findBindingByAliases(rawEnv, ['DB', 'D1', 'DATABASE', 'FOX3_DB', 'D1_DATABASE', 'D1_DB', 'SQLITE']);
   if (!isD1Binding(db)) {
-    db = Object.values(rawEnv).find(isD1Binding) || db;
+    db = safeObjectValues(rawEnv).find(isD1Binding) || db;
   }
 
   let r2 = findBindingByAliases(rawEnv, ['R2_BUCKET', 'R2', 'BUCKET', 'FOX3_R2', 'R2_STORAGE', 'STORAGE', 'FILES']);
   if (!isR2Binding(r2)) {
-    r2 = Object.values(rawEnv).find(isR2Binding) || r2;
+    r2 = safeObjectValues(rawEnv).find(isR2Binding) || r2;
   }
 
   let kv = findBindingByAliases(rawEnv, ['KV', 'FOX3_KV', 'KV_NAMESPACE', 'MY_KV', 'CACHE']);
   if (!isKvBinding(kv)) {
-    kv = Object.values(rawEnv).find(isKvBinding) || kv;
+    kv = safeObjectValues(rawEnv).find(isKvBinding) || kv;
   }
 
-  return {
-    ...rawEnv,
+  const overrides: Record<string, any> = {
     DB: db,
     R2_BUCKET: r2,
     KV: kv,
   };
+
+  // Use a Proxy over an empty target so strict lazy/non-enumerable runtime env objects
+  // (e.g. Alibaba Cloud ESA Edge Routines) preserve ADMIN_PASSWORD without triggering descriptor invariants.
+  return new Proxy({}, {
+    get(_target, prop) {
+      if (typeof prop === 'string' && prop in overrides) {
+        return overrides[prop];
+      }
+      try {
+        const val = (rawEnv as any)[prop];
+        return typeof val === 'function' ? val.bind(rawEnv) : val;
+      } catch {
+        return undefined;
+      }
+    },
+    has(_target, prop) {
+      if (typeof prop === 'string' && prop in overrides) return overrides[prop] !== undefined;
+      try {
+        return prop in rawEnv;
+      } catch {
+        return false;
+      }
+    },
+  });
 }
 
 function normalizeStorageKeyCandidate(raw: string): string | null {
